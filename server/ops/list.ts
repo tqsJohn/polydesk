@@ -71,7 +71,6 @@ export async function summarizePool(deps: ServerDeps, pool: PoolConfig, deadline
     copyIgnoredFiles: pool.copyIgnoredFiles,
     cacheDirNames: pool.cacheDirNames,
     knowledgeEngine: pool.knowledgeEngine,
-    knowledgeSources: pool.knowledgeSources,
     desks: desks.sort((left, right) => left.index - right.index),
     quarantine,
     ...(runningJobIds.length > 0 ? { runningJobIds } : {}),

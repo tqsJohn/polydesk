@@ -20,7 +20,6 @@ afterAll(() => harness.cleanup());
 const reasonOf = (request: Promise<unknown>): Promise<string> => request.then(() => "没有拒绝", errorText);
 const register = (input: Partial<RpcInput<typeof registerPoolRpc>>): Promise<string> =>
   reasonOf(harness.call(registerPoolRpc, { name: "测试系统", rootDir: harness.fixture.rootDir, ...input }));
-const source = (name: string, target: string) => ({ knowledgeEngine: "maestro" as const, knowledgeSources: [{ name, path: target }] });
 
 describe("插件返回的原因属于哪个输入框", () => {
   it.each<[string, () => Partial<RpcInput<typeof registerPoolRpc>>, keyof PoolForm]>([
@@ -32,8 +31,6 @@ describe("插件返回的原因属于哪个输入框", () => {
     ["根目录文件不能用", () => ({ syncFiles: ["/etc/hosts"] }), "syncFiles"],
     ["本地配置文件不能用", () => ({ copyIgnoredFiles: ["../a"] }), "copyIgnoredFiles"],
     ["缓存目录名不能用", () => ({ cacheDirNames: [".git"] }), "cacheDirNames"],
-    ["知识来源的名称不能用", () => source("main", "/data"), "knowledgeSources"],
-    ["知识来源的目录不存在", () => source("old", path.join(harness.fixture.root, "没有这个目录")), "knowledgeSources"],
   ])("%s", async (_title, input, field) => {
     const reason = await register(input());
     expect([reason, wrongField(reason)]).toEqual([expect.not.stringContaining("没有拒绝"), field]);

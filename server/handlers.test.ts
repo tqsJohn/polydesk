@@ -6,7 +6,7 @@ import { registerHandlers } from "./handlers";
 import { listBranches } from "./ops/branches";
 import { expandPool } from "./ops/expand";
 import { fetchAll } from "./ops/fetch-all";
-import { collectKnowledge, readKnowledgeInbox } from "./ops/knowledge";
+import { readKnowledgeInbox, syncWikis } from "./ops/knowledge";
 import { dismissJobs, listPools } from "./ops/list";
 import { openBranch } from "./ops/open-branch";
 import { registerPool, takeoverPool, unregisterPool } from "./ops/register";
@@ -51,7 +51,7 @@ const OPS = {
   "polydesk.rescue.list": listRescue,
   "polydesk.rescue.resolve": resolveRescue,
   "polydesk.knowledge.inbox": readKnowledgeInbox,
-  "polydesk.knowledge.collect": collectKnowledge,
+  "polydesk.knowledge.sync-wiki": syncWikis,
   "polydesk.job.dismiss": dismissJobs,
 };
 const OP_ENTRIES = Object.entries(OPS).map(([name, op]) => ({ name, op: vi.mocked(op as (...args: unknown[]) => Promise<unknown>) }));

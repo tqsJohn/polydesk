@@ -501,9 +501,8 @@ describe("并发与代码索引", () => {
   });
 
   it("切换之后在后台更新代码索引，没有切换时不更新", async () => {
-    await harness.deps.registry.mutate((draft) => void (draft.pools[0].knowledgeEngine = "maestro"));
-    await mkdir(path.join(harness.deskPath("work2"), ".workflow"));
-    const synced = (): number => harness.maestroCalls().filter(({ args }) => args[0] === "kg").length;
+    await harness.deps.registry.mutate((draft) => void (draft.pools[0].knowledgeEngine = "evolve"));
+    const synced = (): number => harness.evolveCalls().filter(({ args }) => args[0] === "code").length;
     await run({ purpose: "view" });
     await harness.waitIndex();
     expect(synced()).toBe(1);

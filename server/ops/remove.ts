@@ -7,27 +7,24 @@
 // git worktree remove 不检查被忽略的文件与新提交，执行后无法撤销，所以同样的检查做三次：
 // 执行调用的预检、job 开头，以及移除每个仓时取得主仓锁与名额之后。
 //
-// 引擎为 maestro 时，.workflow 只改名移入隔离区，不删除：job 开头先收集经验；子仓的在它最后一次检查通过之后、移除之前移走，
-// 没有全部移走就不移除该仓；书桌自己的在全部子仓移除之后移走。改名之前就置 touched，所以改名失败时，
-// 即使没有实际改动，state 也停在 removing。
+// evolve 与旧版 maestro 的状态目录（.evolve、.workflow）只改名移入隔离区，不删除，与项目当时的知识引擎无关：
+// 子仓中被忽略的在它最后一次检查通过之后、移除之前移走，没有全部移走就不移除该仓；书桌自己的在全部子仓移除之后移走。
+// 改名之前就置 touched，所以改名失败时，即使没有实际改动，state 也停在 removing。
 import { createHash } from "node:crypto";
-import type { Stats } from "node:fs";
 import { lstat, readdir, rmdir, unlink } from "node:fs/promises";
 import path from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { BlockedReason, BlockedRepo, NeedsConfirm, removeDeskRpc, RepoConfig } from "../../shared/rpc";
 import { createBackup, listBackups } from "../backup";
 import { utcStamp } from "../data-dir";
-import { detachStaleMount, moveToQuarantine } from "../desk-files";
-import { removeDefaultIgnoreFile } from "../code-index";
+import { detachStaleMount, lstatOrNull, moveToQuarantine } from "../desk-files";
 import { busyResponse, findDeskByName, guardWrite } from "../desk-ops";
 import { readDeskMounts } from "../health";
 import { type IgnoredInspection, inspectIgnored, sameAsMain } from "../ignored-files";
-import { stopSearchDaemon } from "../knowledge-adapter";
-import { collectFromDesk } from "../knowledge-inbox";
 import { cleanDeskLegacyFiles } from "../legacy-files";
 import { comparePath } from "../paths";
 import { archiveWorkspace, readDeskActivity } from "../paseo";
+import { readStrays } from "../proposals";
 import { RegistryUnavailableError } from "../registry";
 import {
   activityConfirmations, checkFailedMessage, compareHeads, findAlias, gitConfirmations, inspectDesk, newGitConfirmations,
@@ -37,6 +34,7 @@ import type {
   MountState, PaseoApi, PoolConfig, ServerDeps,
 } from "../types";
 import { assertSyncFileLocations, InputError } from "../validate";
+import { findIntactWiki } from "../wiki";
 import { reopenDirectory } from "./workspaces";
 
 type RemoveInput = RpcInput<typeof removeDeskRpc>;
@@ -46,9 +44,11 @@ type UsableMount = Exclude<MountState, { kind: "unsupported" }>;
 
 /** 同步 RPC 总预算 20 秒，留 2 秒给预检之外的部分。 */
 const PRECHECK_BUDGET_MS = 18_000;
+/** 待审提案的条数只是提示，最多为它等这么久。 */
+const PENDING_MS = 5_000;
 const OPERATION = { operation: "remove", signature: "remove" } as const;
 const EMPTY = {
-  blockedRepos: [], heads: [], terminals: [], services: [], ignoredFiles: [], ignoredDirs: [], otherWorkspaces: [], archived: [],
+  blockedRepos: [], heads: [], terminals: [], services: [], ignoredFiles: [], ignoredDirs: [], movedRootItems: [], otherWorkspaces: [], archived: [],
 };
 const NO_ACTIVITY: DeskActivity = { activeAgents: [], terminals: [], services: [], workspaces: [] };
 
@@ -71,9 +71,14 @@ interface Inspection {
   blockedReason: BlockedReason | null;
 }
 
-/** 子仓中要移走而不是随子仓删除的忽略目录，路径为 "<repo>/<相对路径>"。缓存目录照旧直接删除。 */
-function isWorkflowDir({ knowledgeEngine, cacheDirNames }: PoolConfig, dir: string): boolean {
-  return knowledgeEngine === "maestro" && dir.split("/")[1] === ".workflow" && !cacheDirNames.includes(path.posix.basename(dir));
+/** 其中有还没有确认的经验、Session 记录与待审提案，删除后找不回来。 */
+const STATE_DIRS: readonly string[] = [".evolve", ".workflow"];
+/** evolve 的代码索引，随时可以重建。 */
+const INDEX_DIR = ".codegraph";
+
+/** 子仓中要移走而不是随子仓删除的忽略目录，路径为 "<repo>/<相对路径>"。用户设为缓存的照旧直接删除。 */
+function isStateDir({ cacheDirNames }: PoolConfig, dir: string): boolean {
+  return STATE_DIRS.includes(dir.split("/")[1]) && !cacheDirNames.includes(path.posix.basename(dir));
 }
 
 /** 拆除在复位的检查之外多做的部分，经 inspectDesk 的 extra 执行；通过检查的仓的忽略清单留在 ignored 中。 */
@@ -85,13 +90,13 @@ function createRemovalExtra(deps: ServerDeps, ctx: DeskContext, deadline?: numbe
     if (!submodule.ok) return { repo, reason: "check_failed", message: submodule.message };
     if (submodule.value) return { repo, reason: "submodule", message: "含已初始化的 submodule，不支持删除" };
     const inspected = await inspectIgnored(deps, {
-      repoName: repo, mainRepo: mainRepoPath(ctx.pool, repo), deskRepo, cacheDirNames: ctx.pool.cacheDirNames, deadline,
+      repoName: repo, mainRepo: mainRepoPath(ctx.pool, repo), deskRepo, cacheDirNames: [...ctx.pool.cacheDirNames, INDEX_DIR], deadline,
     });
     if (!inspected.ok) return { repo, reason: "check_failed", message: inspected.message };
     const { nestedRepos } = inspected.value;
     if (nestedRepos.length > 0) return { repo, reason: "nested_repo", message: `嵌套了其他 Git 仓库：${nestedRepos.join("、")}` };
     const { files, dirs } = inspected.value;
-    ignored.set(repo, { files, dirs: dirs.map((dir) => (isWorkflowDir(ctx.pool, dir.path) ? { ...dir, isMoved: true } : dir)) });
+    ignored.set(repo, { files, dirs: dirs.map((dir) => (isStateDir(ctx.pool, dir.path) ? { ...dir, isMoved: true } : dir)) });
     return null;
   }
   return { extra, ignored };
@@ -201,6 +206,16 @@ async function readFreshness(deps: ServerDeps, pool: PoolConfig): Promise<Freshn
   }
 }
 
+/** 书桌中还有没有审核的提案，删除之后主书桌里看不到它们。只是提示，读不到也不妨碍删除。 */
+async function readPendingNote(deps: ServerDeps, { pool, desk }: DeskContext, deadline: number): Promise<string | undefined> {
+  const { strays, failures } = await readStrays(deps, pool, [desk], deadline);
+  const notes = [
+    ...strays.map(({ place, pending }) => `${place} 中有 ${pending} 条没有提到主工作区的待审知识`),
+    ...failures.map(({ place, message }) => `${place} 的待审知识读取失败：${message}`),
+  ];
+  return notes.length === 0 ? undefined : `${notes.join("；")}。需要的请先提到主工作区，删除后只留在下面清单所写的位置`;
+}
+
 interface Precheck {
   found: Inspection;
   activity: DeskActivity;
@@ -216,10 +231,12 @@ async function precheck(deps: ServerDeps, paseo: PaseoApi, ctx: DeskContext): Pr
   if (ctx.isMain) return { refusal: refuse("main_desk") };
 
   const deadline = Date.now() + PRECHECK_BUDGET_MS;
-  const [found, queried, { stale, lastFetchAt }] = await Promise.all([
+  const [found, queried, { stale, lastFetchAt }, movedRootItems, pendingNote] = await Promise.all([
     inspectForRemoval(deps, ctx, deadline),
     withDeadline<Checked<DeskActivity>>(deadline, readDeskActivity(paseo, ctx.paths.desk), { ok: false, message: "查询 Paseo 的活动超时" }),
     withDeadline<Freshness>(deadline, readFreshness(deps, ctx.pool), { stale: true }),
+    findRootItems(ctx).then(({ moved }) => moved),
+    readPendingNote(deps, ctx, Math.min(deadline, Date.now() + PENDING_MS)),
   ]);
   const activity = queried.ok ? queried.value : NO_ACTIVITY;
   const seen: Precheck["seen"] = {
@@ -233,8 +250,9 @@ async function precheck(deps: ServerDeps, paseo: PaseoApi, ctx: DeskContext): Pr
     otherWorkspaces: activity.workspaces
       .filter(({ relation }) => relation === "inside")
       .map(({ workspaceId, directory }) => ({ workspaceId, directory })),
+    movedRootItems,
+    pendingNote,
     archived: [],
-    ...(ctx.pool.knowledgeEngine === "maestro" ? { movesWorkflow: true } : {}),
   };
   const activityReason = queried.ok ? (activity.activeAgents.length > 0 ? "active_agent" : null) : "check_failed";
   const blockedReason = found.blockedReason ?? activityReason;
@@ -423,7 +441,6 @@ async function runRemove(run: RemoveRun): Promise<void> {
 /** 返回 null 表示没有中止。 */
 async function removeAll(run: RemoveRun): Promise<JobAbort | null> {
   const { deps, job, ctx } = run;
-  await collectFromDesk(deps, job, ctx, { retryNote: "，但仓库中被 Git 跟踪或单独忽略的文件不会移到待清理目录，无法补充收集" });
   const now = await inspectForRemoval(deps, ctx);
   const changed = reportChanges(run, now);
   if (changed !== null) return changed;
@@ -433,13 +450,12 @@ async function removeAll(run: RemoveRun): Promise<JobAbort | null> {
   if (marks === null) return {};
   const saved = await saveHeads(run, now, stamp);
   if (saved === null) return { blockedReason: "check_failed" };
-  // 否则索引会因文件消失而失败，还会在 .workflow 移走之后重新建出它
+  // 否则索引会因文件消失而失败，还会在 .codegraph 删除之后重新建出它
   await deps.codeIndex.cancel(ctx.deskKey, "工作区正在删除，已停止");
-  const workflowDirs = now.ignored.dirs.filter(({ isMoved }) => isMoved).map(({ path: dir }) => dir);
-  const stopped = await removeRepos(run, now, { stamp, marks, saved, workflowDirs });
+  const stateDirs = now.ignored.dirs.filter(({ isMoved }) => isMoved).map(({ path: dir }) => dir);
+  const stopped = await removeRepos(run, now, { stamp, marks, saved, stateDirs });
   if (stopped !== null) return stopped;
-  await stowDeskWorkflow(run, stamp);
-  await cleanDeskRoot(run);
+  await cleanDeskRoot(run, stamp);
   await deleteRecord(run);
   return null;
 }
@@ -597,29 +613,11 @@ async function saveHeads(run: RemoveRun, now: Inspection, stamp: string): Promis
   return heads;
 }
 
-// ---- job：把 .workflow 移入隔离区 ----
+// ---- job：把状态目录移入隔离区 ----
 
-/** 其中须保留名为 .workflow 的一层，否则 Maestro 读不到，而且不报错。 */
-const workflowQuarantine = ({ pool, desk }: DeskContext, stamp: string, ...repo: string[]): string =>
-  path.join(pool.rootDir, ".polydesk-quarantine", [desk.name, ...repo, ".workflow", stamp].join("-"));
-
-/** 不存在时为 null，其他错误照常抛出。 */
-async function lstatOrNull(target: string): Promise<Stats | null> {
-  try {
-    return await lstat(target);
-  } catch (error) {
-    if (["ENOENT", "ENOTDIR"].includes(errorCode(error))) return null;
-    throw error;
-  }
-}
-
-/** 须在改名之前：改名之后 stop 找不到登记文件，进程会以移走的目录为工作目录继续运行，最长约 4 小时。失败只说明，不影响拆除。 */
-async function stopDaemon({ deps, job, ctx }: RemoveRun, repo?: string): Promise<void> {
-  const stopped = await stopSearchDaemon(deps.maestro, repo === undefined ? ctx.paths.desk : ctx.paths.repo(repo));
-  if (stopped.ok) return;
-  const owner = repo === undefined ? "" : `${repo} 的`;
-  job.addDeskStep({ desk: ctx.desk.name, status: "skipped", message: `${owner}搜索进程未停止：${stopped.message}。它空闲后会自行退出` });
-}
+/** 其中保留 .evolve 这一层，仍可以用 evolve --root 指向它来查看。 */
+const stateQuarantine = ({ pool, desk }: DeskContext, stamp: string, ...repo: string[]): string =>
+  path.join(pool.rootDir, ".polydesk-quarantine", [desk.name, ...repo, "knowledge", stamp].join("-"));
 
 /** 改名移到 quarantine 中的 relativePath，不复制也不删除，不覆盖已有的内容。不抛错。 */
 async function stow(source: string, quarantine: string, relativePath: string, beforeChange?: () => void): Promise<Done> {
@@ -649,9 +647,9 @@ async function removeEmptyDirs(dir: string, root: string): Promise<void> {
  * 复查只核对有没有确认过，不核对会不会移走：确认过、job 开头却不在清单中的目录又出现时，不能随该仓删除。
  * 确认的路径来自客户端，只用来查看，不按它改名。
  */
-async function findMissedWorkflow({ ctx, confirmed }: RemoveRun, repo: string, { workflowDirs }: Prepared): Promise<Refusal | null> {
+async function findMissedState({ ctx, confirmed }: RemoveRun, repo: string, { stateDirs }: Prepared): Promise<Refusal | null> {
   const { confirmedIgnoredDirs = [] } = confirmed;
-  const missed = confirmedIgnoredDirs.filter((dir) => dir.startsWith(`${repo}/`) && isWorkflowDir(ctx.pool, dir) && !workflowDirs.includes(dir));
+  const missed = confirmedIgnoredDirs.filter((dir) => dir.startsWith(`${repo}/`) && isStateDir(ctx.pool, dir) && !stateDirs.includes(dir));
   for (const dir of missed) {
     if ((await lstatOrNull(path.join(ctx.paths.desk, dir))) === null) continue;
     return { abort: { needsConfirm: ["ignored_files"] }, message: `删除前又出现已不在清单中的目录：${dir}` };
@@ -659,9 +657,9 @@ async function findMissedWorkflow({ ctx, confirmed }: RemoveRun, repo: string, {
   return null;
 }
 
-/** 在移除该仓之前的最后一次检查通过之后调用。moved 为是否移走过目录；error 非空时没有全部移走，不能移除该仓。 */
-async function stowRepoWorkflow(ctx: DeskContext, dirs: readonly string[], quarantine: string): Promise<{ moved: boolean; error: string | null }> {
-  let moved = false;
+/** 在移除该仓之前的最后一次检查通过之后调用。moved 为已移走的；error 非空时没有全部移走，不能移除该仓。 */
+async function stowRepoState(ctx: DeskContext, dirs: readonly string[], quarantine: string): Promise<{ moved: string[]; error: string | null }> {
+  const moved: string[] = [];
   for (const dir of dirs) {
     const source = path.join(ctx.paths.desk, dir);
     try {
@@ -669,43 +667,12 @@ async function stowRepoWorkflow(ctx: DeskContext, dirs: readonly string[], quara
     } catch (error) {
       return { moved, error: `无法检查 ${source}：${errorCode(error)}` };
     }
-    const stowed = await stow(source, quarantine, dir.slice(dir.indexOf("/") + 1));
+    const relativePath = dir.slice(dir.indexOf("/") + 1);
+    const stowed = await stow(source, quarantine, relativePath);
     if (!stowed.ok) return { moved, error: stowed.message };
-    moved = true;
+    moved.push(relativePath);
   }
   return { moved, error: null };
-}
-
-/**
- * 移走书桌自己的 .workflow：其中有 Session 记录与可能没有收集完的经验，留在原处则同一编号不能重新建桌。
- * 没有移走的留在原处并说明，不中止。继续拆除时可能已在上一次移走，不再说明。
- */
-async function stowDeskWorkflow(run: RemoveRun, stamp: string): Promise<void> {
-  const { deps, job, ctx } = run;
-  if (ctx.pool.knowledgeEngine !== "maestro") return;
-  const source = path.join(ctx.paths.desk, ".workflow");
-  const keep = (reason: string): void => job.addDeskStep({
-    desk: ctx.desk.name,
-    status: "skipped",
-    message:
-      `.workflow 未移到待清理目录（${reason}），已保留在 ${source}；请自行移走，否则无法再次使用同一编号。` +
-      `移到 ${path.join(ctx.pool.rootDir, ".polydesk-quarantine", "<任意名称>", ".workflow")} 后仍可收集其中的知识`,
-  });
-  try {
-    const found = await lstatOrNull(source);
-    if (found === null) return;
-    // 插件建的书桌是真实目录，经 symlink 会移走别处的内容
-    if ((await lstat(ctx.paths.desk)).isSymbolicLink()) return keep("工作区目录是 symlink");
-    if (found.isDirectory()) await stopDaemon(run);
-  } catch (error) {
-    return keep(`无法检查：${errorCode(error)}`);
-  }
-  const quarantine = workflowQuarantine(ctx, stamp);
-  const stowed = await stow(source, quarantine, ".workflow", () => {
-    run.touched = true; // 须在改名之前：随后删除书桌记录失败时，state 不能恢复为 ready
-  });
-  if (!stowed.ok) return keep(stowed.message);
-  job.addDeskStep({ desk: ctx.desk.name, status: "done", message: `.workflow 已移到待清理目录：${quarantine}` });
 }
 
 // ---- job：移除 ----
@@ -715,7 +682,7 @@ interface Prepared {
   marks: FileMarks;
   saved: ReadonlyMap<string, string>;
   /** job 开头的清单中 isMoved 的目录。 */
-  workflowDirs: readonly string[];
+  stateDirs: readonly string[];
 }
 /** 没有通过移除前的检查，该仓没有改动。 */
 interface Refusal { abort: JobAbort; message: string }
@@ -775,20 +742,19 @@ async function removeRepo(run: RemoveRun, repo: RepoConfig, mount: UsableMount, 
   let removed: Done;
   let message = "已删除";
   if (mount.kind === "ready") {
-    const dirs = prepared.workflowDirs.filter((dir) => dir.startsWith(`${repo.name}/`));
-    const quarantine = workflowQuarantine(ctx, prepared.stamp, repo.name);
-    if (dirs.length > 0) await stopDaemon(run, repo.name); // 持有主仓锁与名额时不得执行 maestro，所以在回调之外
+    const dirs = prepared.stateDirs.filter((dir) => dir.startsWith(`${repo.name}/`));
+    const quarantine = stateQuarantine(ctx, prepared.stamp, repo.name);
     removed = await deps.repo.removeWorktree(mainRepo, deskRepo, async () => {
       outcome.refusal = await recheckRepo(run, repo, prepared);
-      outcome.refusal ??= await findMissedWorkflow(run, repo.name, prepared);
+      outcome.refusal ??= await findMissedState(run, repo.name, prepared);
       if (outcome.refusal !== null) return { ok: false, message: outcome.refusal.message };
       start();
-      const { moved, error } = await stowRepoWorkflow(ctx, dirs, quarantine);
+      const { moved, error } = await stowRepoState(ctx, dirs, quarantine);
       if (error !== null) {
-        const rest = moved ? `；已移走的在 ${quarantine}` : "";
-        return { ok: false, message: `.workflow 未移到待清理目录，未删除该仓库：${error}${rest}` };
+        const rest = moved.length > 0 ? `；已移走的在 ${quarantine}` : "";
+        return { ok: false, message: `知识目录未移到待清理目录，未删除该仓库：${error}${rest}` };
       }
-      if (moved) outcome.stowed = `.workflow 已移到待清理目录：${quarantine}`;
+      if (moved.length > 0) outcome.stowed = `${moved.join("、")} 已移到待清理目录：${quarantine}`;
       return { ok: true };
     });
     if (outcome.stowed !== null) {
@@ -863,13 +829,67 @@ async function isResidue(deps: ServerDeps, mainRepo: string, deskRepo: string): 
 
 // ---- job：收尾 ----
 
-/** 只删除内容没有变化的旧版任务文件与模板，再删除空目录。剩余的内容保留并列出，不中止。 */
-async function cleanDeskRoot({ job, ctx }: RemoveRun): Promise<void> {
+interface RootItems { moved: string[]; /** 与上次同步之后相同的 wiki/，没有自己的内容。 */ deleteWiki: (() => Promise<void>) | null }
+
+/**
+ * 书桌根目录中由 evolve 与旧版 maestro 留下的内容怎样处理。预检用它告诉用户，执行时重新判断：移走的不会丢失，不必再次确认。
+ * 不处理的话目录不会是空的，同一编号就不能再用。wiki/ 是子仓或自己是 Git 仓库时不动它。检查不了的按要移走处理。
+ */
+async function findRootItems({ pool, paths }: DeskContext): Promise<RootItems> {
+  const exists = (name: string): Promise<boolean> => lstatOrNull(path.join(paths.desk, name)).then((stats) => stats !== null, () => true);
+  const names: string[] = [];
+  for (const name of [...STATE_DIRS, ".maestroignore"]) if (await exists(name)) names.push(name);
+  if (pool.repos.some(({ name }) => name === "wiki") || !(await exists("wiki")) || (await exists(path.join("wiki", ".git")))) return { moved: names, deleteWiki: null };
+  const intact = await findIntactWiki(paths.desk);
+  return intact.ok && intact.value !== null ? { moved: names, deleteWiki: intact.value } : { moved: [...names, "wiki"], deleteWiki: null };
+}
+
+/** 没有移走或删除的留在原处，由调用方随其他内容一起列出，不中止。继续拆除时可能已在上一次移走，不再说明。 */
+async function stowDeskRoot(run: RemoveRun, stamp: string): Promise<void> {
+  const { job, ctx } = run;
+  const desk = ctx.desk.name;
+  // 插件建的书桌是真实目录，经 symlink 会移走别处的内容
+  if ((await lstatOrNull(ctx.paths.desk))?.isDirectory() !== true) return;
+  const touch = (): void => {
+    run.touched = true; // 须在改动之前：随后删除书桌记录失败时，state 不能恢复为 ready
+  };
+  const { moved, deleteWiki } = await findRootItems(ctx);
+  if (deleteWiki !== null) {
+    touch();
+    await deleteWiki().catch((error: unknown) => {
+      console.warn(`工作区 ${desk} 的 Wiki 副本没有全部删除，改为移走：${errorText(error)}`);
+      moved.push("wiki"); // 检查之后又有新文件
+    });
+  }
+  await removeIndex(path.join(ctx.paths.desk, INDEX_DIR), touch)
+    .catch((error: unknown) => console.warn(`工作区 ${desk} 的代码索引没有全部删除：${errorText(error)}`));
+  const quarantine = stateQuarantine(ctx, stamp);
+  const done: string[] = [];
+  for (const name of moved) {
+    const stowed = await stow(path.join(ctx.paths.desk, name), quarantine, name, touch);
+    if (stowed.ok) done.push(name);
+    else job.addDeskStep({ desk, status: "skipped", message: `${name} 未移到待清理目录：${stowed.message}` });
+  }
+  if (done.length > 0) job.addDeskStep({ desk, status: "done", message: `${done.join("、")} 已移到待清理目录：${quarantine}` });
+}
+
+/** 其中只有一层文件。不是这样的不是 evolve 建的，留在原处。 */
+async function removeIndex(target: string, beforeChange: () => void): Promise<void> {
+  if ((await lstatOrNull(target))?.isDirectory() !== true) return;
+  const entries = await readdir(target, { withFileTypes: true });
+  if (!entries.every((entry) => entry.isFile())) return;
+  beforeChange();
+  for (const { name } of entries) await unlink(path.join(target, name));
+  await rmdir(target);
+}
+
+/** 只删除内容没有变化的旧版任务文件与模板，移走或删除知识与索引，再删除空目录。剩余的内容保留并列出，不中止。 */
+async function cleanDeskRoot(run: RemoveRun, stamp: string): Promise<void> {
+  const { job, ctx } = run;
   const { pool, desk, paths } = ctx;
   for (const failure of await cleanDeskLegacyFiles(pool, desk.name)) console.warn(`清理旧版的任务文件失败，${failure}`);
   for (const file of pool.syncFiles) await removeTemplate(ctx, file);
-  // 自己执行过 maestro kg sync 的会留下它；内容不同的保留，由下面列出
-  await removeDefaultIgnoreFile(path.join(paths.desk, ".maestroignore")).catch((error: unknown) => console.warn(`未删除 .maestroignore：${errorText(error)}`));
+  await stowDeskRoot(run, stamp);
   try {
     await rmdir(paths.desk);
   } catch (error) {

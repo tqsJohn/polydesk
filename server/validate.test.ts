@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BOARD_FILE, SLOT_FILE } from "./legacy-files";
 import { assertCacheDirName, assertCopyIgnoredPath, assertDeskNamePart, assertRelativePath, assertSyncFileLocations, InputError } from "./validate";
-import { assertKnowledgeSourceName, assertSyncFile, RESERVED_ROOT_FILES } from "./validate";
+import { assertSyncFile, RESERVED_ROOT_FILES } from "./validate";
 
 const REPOS = ["frontend", "backend"];
 
@@ -131,7 +131,7 @@ describe("assertSyncFileLocations", () => {
   });
 });
 
-describe("旧版的任务文件与知识来源的名称", () => {
+describe("旧版的任务文件", () => {
   it("RESERVED_ROOT_FILES 与启动时清理的两个文件一致", () => {
     expect(RESERVED_ROOT_FILES).toEqual([BOARD_FILE, SLOT_FILE]);
   });
@@ -143,16 +143,5 @@ describe("旧版的任务文件与知识来源的名称", () => {
   it("assertSyncFile 照常检查相对路径，其他文件通过", () => {
     expect(rejection(() => assertSyncFile("../x")).message).toContain("不能含空的路径段");
     for (const file of ["AGENTS.md", "docs/POLYDESK_BOARD.md", "POLYDESK_BOARD.txt"]) assertSyncFile(file);
-  });
-
-  it.each([
-    ["", "名称只能含"], ["-old", "名称只能含"], ["a b", "名称只能含"], ["旧工作区", "名称只能含"], ["a.b", "名称只能含"], ["old\n", "名称只能含"],
-    ["main", "不能是 main 或 current"], ["Main", "不能是 main 或 current"], ["CURRENT", "不能是 main 或 current"],
-  ])("assertKnowledgeSourceName 拒绝 %j：%s", (value, reason) => {
-    expect(rejection(() => assertKnowledgeSourceName(value)).message).toContain(reason);
-  });
-
-  it("assertKnowledgeSourceName 合法的名称通过", () => {
-    for (const name of ["old1", "_x", "tzj-1", "Main2", "0"]) assertKnowledgeSourceName(name);
   });
 });

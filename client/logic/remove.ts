@@ -22,13 +22,13 @@ export function markDemoted(precheck: RemoveOutput, shown: RemovePrecheck | null
   };
 }
 
-/** 不用勾选的内容，按后果从重到轻排列。没有检查的仓库、.workflow 与缓存不需要确认，只写明去向。 */
+/** 不用勾选的内容，按后果从重到轻排列。没有检查的仓库、移走的知识与缓存不需要确认，只写明去向。 */
 export function removeRows(
   precheck: RemovePrecheck,
   { path: deskPath }: Pick<DeskSummary, "path">,
   { repos = [] }: Partial<Pick<PoolSummary, "repos">> = {},
 ): ChecklistRow[] {
-  const { needsConfirm, heads, ignoredFiles, ignoredDirs, otherWorkspaces, movesWorkflow } = precheck;
+  const { needsConfirm, heads, ignoredFiles, ignoredDirs, otherWorkspaces, movedRootItems } = precheck;
   // heads 中只有检查过的；继续拆除时，已移除的仓库也不在其中
   const uncheckedRepos = repos.filter(({ name }) => !heads.some(({ repo }) => repo === name)).map(({ name }) => `${name}：目录不在或不完整`);
   const cacheDirs = ignoredDirs.filter(({ isCache }) => isCache).map(({ path }) => path);
@@ -44,7 +44,7 @@ export function removeRows(
   return [
     ...(uncheckedRepos.length > 0 ? [{ kind: "unchecked_repos", items: uncheckedRepos, fate: "未检查", detail: "能找到原来所在的提交时，会存入可恢复的提交" }] : []),
     ...pendingRows(pending, needsConfirm),
-    ...(movesWorkflow ? [{ kind: "workflow", items: [".workflow"], fate: "移到待清理目录" }] : []),
+    ...(movedRootItems.length > 0 ? [{ kind: "root_items", items: movedRootItems, fate: "移到待清理目录" }] : []),
     ...(cacheDirs.length > 0 ? [{ kind: "cache_dirs", items: cacheDirs, fate: "缓存，直接删除" }] : []),
   ];
 }
@@ -57,11 +57,10 @@ export const staleText = ({ needsConfirm = [], lastFetchAt }: RemovePrecheck, no
 export const nothingLostText = ({ ignoredDirs }: RemovePrecheck): string =>
   `${ignoredDirs.some(({ isCache }) => isCache) ? "除缓存外，" : ""}没有检查到删除后无法找回的内容。`;
 
-/** 显示在清单之下的说明。只留在书桌 reflog 中的提交，服务端不检查也不保管。是否收集经验以预检为准，书桌池的数据可能是很久以前读取的。 */
-export const removeNotes = ({ movesWorkflow, heads }: RemovePrecheck): string =>
+/** 显示在清单之下的说明。只留在书桌 reflog 中的提交，服务端不检查也不保管。 */
+export const removeNotes = ({ heads }: RemovePrecheck): string =>
   [
     "所有分支都会保留，Paseo 中的该工作区会归档。没有建分支、之后又切走的提交不在检查范围内，删除后无法找回。",
-    ...(movesWorkflow ? ["删除前会先收集知识。"] : []),
     ...pushedNotes(heads),
   ].join("");
 

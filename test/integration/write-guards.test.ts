@@ -81,7 +81,7 @@ const WRITES: WriteCase[] = [
   guarded(resetDeskRpc, () => ({ workspaceDir: ctx.desk, confirmedHeads: ctx.heads })),
   guarded(removeDeskRpc, () => ({ poolId: ctx.poolId, deskName: "work2", confirmedHeads: ctx.heads })),
   guarded(resolveRescueRpc, () => ({ poolId: ctx.poolId, repo: "frontend", ref: RESCUE_REF, sha: ctx.rescueSha, action: "delete" })),
-  guarded(rpc.knowledgeCollectRpc, () => ({ poolId: ctx.poolId })),
+  guarded(rpc.syncWikiRpc, () => ({ poolId: ctx.poolId })),
 ];
 const CASES = WRITES.map((write): [string, WriteCase] => [write.contract.name, write]);
 

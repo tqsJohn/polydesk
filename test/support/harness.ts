@@ -1,5 +1,4 @@
 // 服务端测试环境：真实 Git、真实 registry 与锁，只有 Paseo 是内存实现；RPC 走完整的契约校验。
-import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { PluginRpcContract, RpcOutput } from "@getpaseo/plugin";
@@ -7,14 +6,14 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { createCodeIndex } from "../../server/code-index";
 import { createGitFetcher } from "../../server/git/fetch";
 import { createGitRepo } from "../../server/git/repo";
-import { createGitRunner, createMaestroRunner } from "../../server/git/run";
+import { createEvolveRunner, createGitRunner } from "../../server/git/run";
 import { registerHandlers } from "../../server/handlers";
 import { createJobs } from "../../server/jobs";
 import { createDeskLocks, createKeyedQueue } from "../../server/locks";
 import { createRegistry } from "../../server/registry";
 import { runStartupCleanup } from "../../server/startup";
 import type {
-  DeskRecord, Done, GitCommandClass, GitResult, GitRunner, MaestroRunner, PoolConfig, Registry, ServerDeps,
+  DeskRecord, Done, EvolveRunner, GitCommandClass, GitResult, GitRunner, PoolConfig, Registry, ServerDeps,
 } from "../../server/types";
 import { type DeskState, expandPoolRpc, type JobSnapshot, type PoolSummary, registerPoolRpc, type RepoConfig } from "../../shared/rpc";
 import { createFakePaseo, type FakePaseo } from "./fake-paseo";
@@ -56,8 +55,8 @@ export interface Harness {
   onGit(match: (args: readonly string[]) => boolean, hook: GitHook): void;
   /** 已经执行（或被 hook 改为失败）的命令，不含没有通过 beforeStart 的。 */
   gitCalls(): GitCall[];
-  /** 交给 maestro runner 的命令，含没有启动进程的；available() 记为 --version，用到缓存时也记。实际启动的进程见 createFakeMaestro 的 calls()。 */
-  maestroCalls(): Array<{ cwd: string; args: readonly string[] }>;
+  /** 交给 evolve runner 的命令，含没有启动进程的。实际启动的进程见 createFakeEvolve 的 calls()。 */
+  evolveCalls(): Array<{ cwd: string; args: readonly string[] }>;
   /** 占住一个主仓的锁（同时占 1 个长命令名额）或若干长命令名额，全部占到后返回；调用返回的函数放行。 */
   holdGit(target: { mainRepo: string } | { slots: number }): Promise<() => Promise<void>>;
   /** 等到已启动的命令都已结束，且 200 毫秒内没有新的命令到达 runner；到达后仍在排队的只算到达，不等它。 */
@@ -80,11 +79,11 @@ export async function createHarness(options: {
   gitPath?: string;
   timeouts?: Partial<Record<GitCommandClass, number | null>>;
   maxBuffer?: number;
-  /** 默认指向不存在的文件，测试不会启动本机的 maestro。 */
-  maestroPath?: string;
-  maestroTimeoutMs?: number;
+  /** 默认指向不存在的文件，测试不会启动本机的 evolve。 */
+  evolvePath?: string;
+  evolveTimeoutMs?: number;
 } = {}): Promise<Harness> {
-  const { repos, env, maestroPath, maestroTimeoutMs, ...runnerOptions } = options;
+  const { repos, env, evolvePath, evolveTimeoutMs, ...runnerOptions } = options;
   const fixture = await createGitFixture({ repos });
   const paseo = createFakePaseo();
   const dataDir = path.join(fixture.root, "data");
@@ -132,23 +131,18 @@ export async function createHarness(options: {
     },
   };
 
-  // ---- maestro ----
-  const maestroCalls: Array<{ cwd: string; args: readonly string[] }> = [];
-  const realMaestro = createMaestroRunner({
-    maestroPath: maestroPath ?? path.join(fixture.root, "no-maestro"),
-    timeoutMs: maestroTimeoutMs,
-    kgSyncTimeoutMs: maestroTimeoutMs ?? 15_000,
-    // HOME 已隔离，本机的 MAESTRO_HOME 也不能沿用
-    env: { ...fixture.env, ...env, MAESTRO_HOME: undefined },
+  // ---- evolve ----
+  const evolveCalls: Array<{ cwd: string; args: readonly string[] }> = [];
+  const realEvolve = createEvolveRunner({
+    evolvePath: evolvePath ?? path.join(fixture.root, "no-evolve"),
+    timeoutMs: evolveTimeoutMs,
+    codeSyncTimeoutMs: evolveTimeoutMs ?? 15_000,
+    env: { ...fixture.env, ...env },
   });
-  const maestro: MaestroRunner = {
-    available() {
-      maestroCalls.push({ cwd: os.tmpdir(), args: ["--version"] });
-      return realMaestro.available();
-    },
+  const evolve: EvolveRunner = {
     run(args, runOptions) {
-      maestroCalls.push({ cwd: runOptions.cwd, args });
-      return realMaestro.run(args, runOptions);
+      evolveCalls.push({ cwd: runOptions.cwd, args });
+      return realEvolve.run(args, runOptions);
     },
   };
 
@@ -179,11 +173,11 @@ export async function createHarness(options: {
       deskLocks: createDeskLocks(),
       poolQueue: createKeyedQueue(),
       jobs,
-      // 测试会替换 deps.maestro，用到时才读取
-      codeIndex: createCodeIndex({ get maestro() { return deps.maestro; }, jobs, registry }),
+      // 测试会替换 deps.evolve，用到时才读取
+      codeIndex: createCodeIndex({ get evolve() { return deps.evolve; }, jobs, registry }),
     };
   }
-  const deps: ServerDeps = { dataDir, now: () => new Date(), runner, maestro, repo, ...createVolatile() };
+  const deps: ServerDeps = { dataDir, now: () => new Date(), runner, evolve, repo, ...createVolatile() };
 
   // ---- RPC ----
   type Handler = (input: unknown, context: unknown) => unknown;
@@ -299,7 +293,7 @@ export async function createHarness(options: {
     },
     onGit: (match, hook) => void hooks.push({ match, hook }),
     gitCalls: () => [...calls],
-    maestroCalls: () => [...maestroCalls],
+    evolveCalls: () => [...evolveCalls],
     holdGit,
     async waitGitIdle() {
       const start = Date.now();

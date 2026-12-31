@@ -1,7 +1,7 @@
 // 服务端各模块之间的契约：只放类型，不放实现。实现文件见每段标题。
 import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 import type {
-  BlockedReason, BlockedRepo, DeskState, DiscoveredRepo, HeadInfo, JobKind, JobSnapshot, JobStep, KnowledgeEngine, KnowledgeSource,
+  BlockedReason, BlockedRepo, DeskState, DiscoveredRepo, HeadInfo, JobKind, JobSnapshot, JobStep, KnowledgeEngine,
   NeedsConfirm, RepoConfig,
 } from "../shared/rpc";
 
@@ -33,8 +33,7 @@ export interface PoolConfig {
   syncFiles: string[];
   copyIgnoredFiles: string[]; // "<repo>/<相对路径>"
   cacheDirNames: string[];
-  knowledgeEngine?: KnowledgeEngine; // 缺失即 "none"
-  knowledgeSources?: KnowledgeSource[]; // 额外的只读知识来源，path 为绝对路径
+  knowledgeEngine?: KnowledgeEngine; // 缺失即 "none"；1.x 的 "maestro" 原样保留，按没有启用处理
   desks: DeskRecord[];
   createdAt: string;
   updatedAt: string;
@@ -106,11 +105,11 @@ export interface GitRunner {
 }
 
 /**
- * maestro 与 git 共用进程执行代码，名额各自独立：最多 2 个并发，不占 GitRunner 的 5 个名额，也不提供 beforeStart。
- * kg sync 除外：它最长 10 分钟，不占名额，只由 server/code-index.ts 在后台逐个调用。
- * 加锁顺序：书桌锁 → knowledge 队列 → maestro 名额。其余单条最长 15 秒，所以不得在持有 git 名额、主仓锁，或在 registry.mutate、beforeStart 的回调中调用。
+ * evolve 与 git 共用进程执行代码，名额各自独立：最多 2 个并发，不占 GitRunner 的 5 个名额，也不提供 beforeStart。
+ * code sync 除外：它最长 10 分钟，不占名额，只由 server/code-index.ts 在后台逐个调用。
+ * 加锁顺序：书桌锁 → evolve 名额。不得在持有 git 名额、主仓锁，或在 registry.mutate、beforeStart 的回调中调用。
  */
-export interface MaestroResult {
+export interface EvolveResult {
   ok: boolean; // 退出码为 0，且未超时、输出完整
   code: number | null; // 没有启动进程、超时或被信号终止时为 null
   stdout: string;
@@ -118,17 +117,15 @@ export interface MaestroResult {
   timedOut: boolean; // 含到 deadline 仍未启动的
   message: string; // ok 为 false 时的中文说明
 }
-export interface MaestroRunner {
-  /** 找得到并能执行。成功后一直缓存，失败的结果保留 30 秒。 */
-  available(): Promise<Done>;
+export interface EvolveRunner {
   /** args 不在白名单时 reject；其余失败都由返回值说明。deadline 为 Date.now() 毫秒，到点仍在运行的命令会被终止；signal 触发时也是，返回时进程组已经结束。 */
-  run(args: readonly string[], options: { cwd: string; deadline?: number; signal?: AbortSignal }): Promise<MaestroResult>;
+  run(args: readonly string[], options: { cwd: string; deadline?: number; signal?: AbortSignal }): Promise<EvolveResult>;
 }
 
 // ==== server/locks.ts ====
-/** 同 key 的任务依次执行；用于主仓锁（key = git common dir）、同一池的 register-workspaces 与链接知识（key = knowledge:<poolId>）。 */
+/** 同 key 的任务依次执行；用于主仓锁（key = git common dir）与同一池的 register-workspaces。 */
 export interface KeyedQueue { run<T>(key: string, task: () => Promise<T>): Promise<T> }
-export type DeskOperation = JobKind | "register-workspaces" | "unregister";
+export type DeskOperation = JobKind | "register-workspaces" | "unregister" | "sync-wiki";
 export interface DeskLockHolder { operation: DeskOperation; signature: string; jobId?: string }
 export interface DeskLease { setJobId(jobId: string): void; release(): void } // release 可重复调用
 export interface DeskLocks {
@@ -169,9 +166,9 @@ export interface Jobs {
 // ==== server/code-index.ts ====
 /** 在后台更新代码索引，进度是 kind 为 index 的 job，不占工作区锁。 */
 export interface CodeIndex {
-  /** 代码改变之后调用。只排队，不等它完成，不抛错；按项目当时的设置，知识引擎不是 maestro、没有 .workflow 目录或已在排队的不排。 */
+  /** 代码改变之后调用。只排队，不等它完成，不抛错；按项目当时的设置，知识引擎不是 evolve 或已在排队的不排。 */
   request(poolId: string, deskNames: readonly string[]): Promise<void>;
-  /** 切换代码、删除工作区的目录、移除项目或不再使用 Maestro 时调用，reason 写在 job 中。返回时索引进程已经结束，留下的文件与失败记录也已清理。 */
+  /** 切换代码、删除工作区的目录、移除项目或不再使用 Evolve 时调用，reason 写在 job 中。返回时索引进程已经结束，失败记录也已清理。 */
   cancel(deskKey: string, reason: string): Promise<void>;
   /** 插件停用时调用：终止全部，之后不再接受请求。 */
   stop(): Promise<void>;
@@ -291,7 +288,7 @@ export interface ServerDeps {
   now(): Date;
   registry: Registry;
   runner: GitRunner;
-  maestro: MaestroRunner;
+  evolve: EvolveRunner;
   repo: GitRepo;
   fetcher: GitFetcher;
   deskLocks: DeskLocks;

@@ -124,7 +124,7 @@ function DeskPanel({ workspaceDir, ui, compact, onOpenPools }: DeskPanelProps) {
         progress={fetchJobId === null ? null : <JobProgress jobId={fetchJobId} ui={ui} onSettled={refresh} />}
       >
         {data === null ? null : (
-          <DeskActions status={data} pools={pools} job={job} ui={ui} refreshKey={refreshKey} onSettled={(snapshot) => void settle(snapshot)} onOpen={submissions.open} />
+          <DeskActions status={data} pools={pools} job={job} ui={ui} refreshKey={refreshKey} onRefresh={refresh} onSettled={(snapshot) => void settle(snapshot)} onOpen={submissions.open} />
         )}
       </DeskStatusView>
     );
@@ -147,11 +147,12 @@ interface DeskActionsProps {
   job: PanelJob | null;
   ui: UiTheme;
   refreshKey: number;
+  onRefresh(): void;
   onSettled(snapshot: JobSnapshot): void;
   onOpen(dialog: DeskDialog): void;
 }
 
-function DeskActions({ status, pools: { data, error, loading, reload }, job, ui, refreshKey, onSettled, onOpen }: DeskActionsProps) {
+function DeskActions({ status, pools: { data, error, loading, reload }, job, ui, refreshKey, onRefresh, onSettled, onOpen }: DeskActionsProps) {
   const { poolId, deskName, isMain } = status;
   const pool = data?.pools.find(({ id }) => id === poolId);
   const desk = pool?.desks.find(({ name }) => name === deskName);
@@ -169,7 +170,7 @@ function DeskActions({ status, pools: { data, error, loading, reload }, job, ui,
         {isMain ? null : <Button ui={ui} label="打开已有分支" testID="polydesk-panel-open-branch" onPress={() => open("open-branch")} disabled={!desk} />}
         {isMain ? null : <Button ui={ui} label="重置" testID="polydesk-panel-reset" onPress={() => open("reset")} disabled={!desk} />}
       </Row>
-      {pool ? <KnowledgeSection pool={pool} ui={ui} refreshKey={refreshKey} /> : null}
+      {pool ? <KnowledgeSection pool={pool} ui={ui} refreshKey={refreshKey} onSynced={onRefresh} /> : null}
       {error === null ? null : (
         <Notice ui={ui} tone="danger">
           <UiText ui={ui} tone="danger">{`读取项目失败：${error}`}</UiText>

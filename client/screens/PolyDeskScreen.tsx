@@ -129,7 +129,7 @@ export function PolyDeskScreen({ theme, layout }: PluginScreenProps) {
     changed();
   }
 
-  // 页面刷新后进度卡都不在了，新建与收集也没有别处可看。接上之后，结束时才会添加到 Paseo 并更新页面
+  // 页面刷新后进度卡都不在了，新建也没有别处可看。接上之后，结束时才会添加到 Paseo 并更新页面
   useEffect(() => {
     for (const { id, runningJobIds = [], failedIndexJobId } of pools) {
       for (const jobId of runningJobIds) addJob(id, jobId);
@@ -227,7 +227,7 @@ export function PolyDeskScreen({ theme, layout }: PluginScreenProps) {
         draft={rescueDraft?.poolId === pool.id ? rescueDraft.draft : null}
         onDraft={(draft) => resumeRescue(pool.id, draft)}
       >
-        <KnowledgeSection pool={pool} ui={ui} refreshKey={refreshKey} onCollectStarted={(jobId) => addJob(pool.id, jobId)} />
+        <KnowledgeSection pool={pool} ui={ui} refreshKey={refreshKey} onSynced={reload} />
       </RescueSection>
     </PoolCard>
   ));

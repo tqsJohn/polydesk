@@ -4,12 +4,12 @@ Paseo 插件开发设计规格书：paseo-polydesk（通用多仓书桌池 + 多
 
 Paseo 插件 SDK 与生命周期：getpaseo/paseo 0.22.4（npm latest，2026-12-24 核验；要求 Paseo >=0.22.4；0.22.4 默认 pluginsEnabled: false，须在设置中开启；main 分支文档与 0.22.5 nightly 中的未发布 API 不可用）
 Git：>=2.38（插件启动时检查，低于 2.38 拒绝写操作；只在 Git 2.43.0 上实测过，2.38～2.42 未实测）
-可选知识底座适配：〔已实现〕catlog22/Maestro-Flow（以本机 v0.5.91 实测为准，2026-12-25）；〔延后〕catlog22/self-evolving-workflow（v0.14.1）
-版本范围（依据 .workflow/project.md 决策 22、23、40～58）：
-标注约定：〔已实现〕表示紧随首版之后的第一批，已在 v1.1.0 实现（v1.1.1 修复了遗留问题）；〔下一版〕表示已排期、尚未实现（目前没有）；〔延后〕表示暂不排期；〔已去掉〕表示曾经实现、现在已经去掉，不再是要求，原因与旧数据的处理见第 9.20 节；未标注的内容属于首版（v1.0.0，已实现）。已实现不等于已验收，验收状态见 .workflow/project.md。写在行首的标注作用于整行；表格中写在说明列开头，作用于整行；代码中写在注释开头，作用于该行或紧随其后的声明；写在章节编号或「模块 X：」之后，作用于整节，节内另有标注的行以该行为准。写在行中的标注作用于其后的全部内容，直到所在括号结束；括号外则直到下一个分号、句号或行末；其间出现新的标注时，从该处起以新标注为准。代码块与示例块随其引导行的标注。下一版与延后的内容原地保留，不删除；已去掉的只在原处留一句说明，行号不变。
+可选知识引擎：〔已实现〕catlog22/self-evolving-workflow（evolve 命令，以 v0.14.1 实测为准，2026-12-31），见第 9.21 节；〔已去掉〕catlog22/Maestro-Flow（v1.1.0～v1.8.1 支持）
+版本范围（依据 .workflow/project.md 决策 22、23、40～59）：
+标注约定：〔已实现〕表示紧随首版之后的第一批，已在 v1.1.0 实现（v1.1.1 修复了遗留问题）；〔下一版〕表示已排期、尚未实现（目前没有）；〔延后〕表示暂不排期；〔已去掉〕表示曾经实现、现在已经去掉，不再是要求，原因与旧数据的处理见第 9.20 与 9.21 节；未标注的内容属于首版（v1.0.0，已实现）。已实现不等于已验收，验收状态见 .workflow/project.md。写在行首的标注作用于整行；表格中写在说明列开头，作用于整行；代码中写在注释开头，作用于该行或紧随其后的声明；写在章节编号或「模块 X：」之后，作用于整节，节内另有标注的行以该行为准。写在行中的标注作用于其后的全部内容，直到所在括号结束；括号外则直到下一个分号、句号或行末；其间出现新的标注时，从该处起以新标注为准。代码块与示例块随其引导行的标注。下一版与延后的内容原地保留，不删除；已去掉的只在原处留一句说明，行号不变。
 首版：注册与注销多仓系统 → 建桌、扩容与补挂 → 书桌状态与全局 Fetch → 新建分支 → 安全复位 → 安全拆除，以及残缺、目录丢失、拆除未完成书桌的识别与修复和可恢复提交的处理。
-〔已实现〕第一批：MaestroAdapter（建桌时自动共享知识、旧知识来源）、经验回流（自动收集到主书桌，用户确认后入库）。〔已去掉〕原属第一批的任务功能（见决策 58 与第 9.20 节）。〔延后〕原定的第二批：主干合并探测（见决策 52）；〔已实现〕恢复旧分支，改为「打开已有分支」（见决策 57 与第 9.19 节）。
-〔延后〕.env.polydesk、多模型规则桥接、EvolveAdapter、组件预设组、收编已有的手工书桌目录、gh / glab 合并查询、逐仓 Diff 与批量 Commit & Push（原属第二批，见决策 51）、第 4.2 节的进阶功能。
+〔已实现〕第一批：共享知识、经验回到主书桌与自动更新代码索引，v2.0.0 起由 evolve 实现，见第 9.21 节；〔已去掉〕用 Maestro 的实现。〔已去掉〕原属第一批的任务功能（见决策 58 与第 9.20 节）。〔延后〕原定的第二批：主干合并探测（见决策 52）；〔已实现〕恢复旧分支，改为「打开已有分支」（见决策 57 与第 9.19 节）。
+〔延后〕.env.polydesk、多模型规则桥接、组件预设组、收编已有的手工书桌目录、gh / glab 合并查询、逐仓 Diff 与批量 Commit & Push（原属第二批，见决策 51）、第 4.2 节的进阶功能。
 1. 背景调研与产品定位
 1.1 解决什么问题？
 
@@ -21,8 +21,8 @@ Paseo 原生 worktree 仅支持单 Git 仓（参见官方社区讨论 getpaseo/p
 多书桌并行时的“进度失忆与撞车”：work2、work3、work4 各自开发合并后，容易出现“回到 work1 或在 work3 问下一步推进什么时，AI 不知道别的书桌已合完什么、正在干什么，甚至误重复开发别的书桌进行中的活”（〔已去掉〕原由全局进度账本解决，见第 9.20 节）。
 多模型宿主混用割裂：开发者常同时使用 Claude Code、Codex、Gemini、阿里百炼千问（Qwen）等不同模型，规则文件名不统一（AGENTS.md / CLAUDE.md / GEMINI.md），且轻量/国产模型不擅长手拼复杂 CLI 命令（由〔延后〕的多模型规则桥接解决）。
 1.2 核心设计理念（必须严格遵守）
-通用优先，工作流解耦：默认 knowledgeEngine: "none"（零外部依赖，任何 Paseo 用户开箱即用）；maestro 和 evolve 作为可选适配器按需开启（首版不接入任何知识引擎；〔已实现〕MaestroAdapter 按第 4.1 节模块 C 实现；〔延后〕EvolveAdapter）。
-外层书桌严禁初始化 Git：防止外层 .gitignore 导致代码图谱与 AI 内置搜索（Grep/Glob/ripgrep）跳过全部子组件源码（已通过 Maestro-Flow scan-scope.ts 源码核实）。
+通用优先，工作流解耦：默认 knowledgeEngine: "none"（零外部依赖，任何 Paseo 用户开箱即用）；可选 evolve（〔已实现〕见第 9.21 节；〔已去掉〕maestro）。
+外层书桌严禁初始化 Git：防止外层 .gitignore 导致代码图谱与 AI 内置搜索（Grep/Glob/ripgrep）跳过全部子组件源码。
 固定工位持久化复用 + 随时扩容：分身书桌通过 git worktree add --detach 挂载全部组件仓，做完需求只做安全复位而不删目录，保留 node_modules / Maven 缓存；主目录名与书桌前缀均可自定义（默认 work1 + work2..workN），兼容“主书桌兼做开发”和“主书桌纯做干净源仓”两种习惯。这是 PolyDesk 与同类插件的差异点。
 〔延后〕多模型单源真理：统一以 AGENTS.md 为唯一指令源，自动生成/同步轻量指针给 CLAUDE.md、GEMINI.md、QWEN.md；
 〔已去掉〕书桌身份自知：账本、身份牌与三栏进度汇报，见第 9.20 节。
@@ -55,7 +55,7 @@ paseo-polydesk/
 │   ├── handlers.ts          # RPC 与订阅处理器
 │   ├── legacy-files.ts      # 清理与列出旧版留下的任务文件，见第 9.20 节
 │   ├── agent-rules.ts       # 〔延后〕多模型单源规则同步（AGENTS.md → CLAUDE.md/GEMINI.md/QWEN.md）
-│   ├── knowledge-adapter.ts # 〔已实现〕可选适配器与经验收集：none | MaestroAdapter（〔延后〕EvolveAdapter）
+│   ├── wiki.ts、proposals.ts # 〔已实现〕复制主书桌的 wiki/、读取待审提案，见第 9.21 节
 │   └── hooks.ts             # 〔延后〕Agent 生命周期钩子与推送通知
 ├── shared/                  # 前后端共享：仅放 Zod Schema 与 defineRpc / defineSubscription 契约
 │   └── rpc.ts
@@ -89,7 +89,7 @@ export const listPoolsRpc = defineRpc({
   output: z.object({ pools: z.array(z.any()) }), // 仅演示语法，完整输出字段见第 5 节
 });
 服务端注册：server.handle(listPoolsRpc, async (input, context) => { ... })；长操作进度订阅用 defineSubscription({ name, input, event }) 定义，同样经 server.handle 注册，客户端用 useSubscription 订阅（polydesk.job.watch，见第 5 节）。
-调用 Paseo 自身能力（如查询、创建、归档、恢复 Workspace，列出 Agent 与终端）：在 RPC handler 内使用 context.paseo。Paseo 0.22.4 中 context.paseo 是插件自己的 owner 会话，与调用者身份无关，整个插件进程共用一个对象；0.22.4 没有 server.paseo、server.dataDir 与调用者身份（context.account / context.origin），defineRpc 的 permissions 字段也不生效，这些只出现在 0.22.5 nightly 中，不得使用。0.22.4 对所有插件 RPC 与订阅统一要求 daemon.manage 权限，插件不能依赖调用者权限拦截危险操作，必须在服务端自行做安全校验（见第 6 节）。为兼容以后按调用者限定的 context.paseo，后台 job 只做 Git、文件工作与〔已实现〕server/git/run.ts 白名单内的 maestro 命令，不调用 Paseo API；Workspace 的注册、归档与恢复放在可重复执行的短 RPC 中。〔延后〕Hook 内使用回调第二个参数中的 paseo，不使用 server.paseo。
+调用 Paseo 自身能力（如查询、创建、归档、恢复 Workspace，列出 Agent 与终端）：在 RPC handler 内使用 context.paseo。Paseo 0.22.4 中 context.paseo 是插件自己的 owner 会话，与调用者身份无关，整个插件进程共用一个对象；0.22.4 没有 server.paseo、server.dataDir 与调用者身份（context.account / context.origin），defineRpc 的 permissions 字段也不生效，这些只出现在 0.22.5 nightly 中，不得使用。0.22.4 对所有插件 RPC 与订阅统一要求 daemon.manage 权限，插件不能依赖调用者权限拦截危险操作，必须在服务端自行做安全校验（见第 6 节）。为兼容以后按调用者限定的 context.paseo，后台 job 只做 Git、文件工作与〔已实现〕server/git/run.ts 白名单内的 evolve 命令，不调用 Paseo API；Workspace 的注册、归档与恢复放在可重复执行的短 RPC 中。〔延后〕Hook 内使用回调第二个参数中的 paseo，不使用 server.paseo。
 
 持久化路径：
 
@@ -108,7 +108,7 @@ server/registry.ts：唯一的业务数据来源，负责 load、mutate 与 sche
 server/legacy-files.ts：清理旧版留下的 POLYDESK_BOARD.md 与 .polydesk-slot.json，并列出保留下来的，不生成任何文件，见第 9.20 节；
 〔已实现〕server/knowledge-adapter.ts；〔延后〕server/agent-rules.ts。
 事实来源：池配置与书桌意图状态只存在 registry.json；分支、脏状态、worktree 是否存在、合并情况以 Git 为准，按需查询；Paseo Workspace 是否存在以 Paseo 为准，registry 只记 ID。
-依赖规则：registry 不依赖 git，git/* 不认识书桌，只有 desk-ops 同时使用两者；子进程只能由 git/run.ts 启动；job 只做 Git、文件工作与〔已实现〕server/git/run.ts 白名单内的 maestro 命令，不调用 Paseo API，Workspace 的注册、归档与恢复都在短 RPC 中完成；〔已实现〕知识适配器失败只产生警告，不影响书桌进入 ready。
+依赖规则：registry 不依赖 git，git/* 不认识书桌，只有 desk-ops 同时使用两者；子进程只能由 git/run.ts 启动；job 只做 Git、文件工作与〔已实现〕server/git/run.ts 白名单内的 evolve 命令，不调用 Paseo API，Workspace 的注册、归档与恢复都在短 RPC 中完成；〔已实现〕同步 Wiki 与更新代码索引失败只产生警告，不影响书桌进入 ready。
 主要数据流：
 读取：客户端 → handler → registry 与实时 Git 查询 → 合成视图（不 fetch）；
 建桌：job：每个主仓 fetch 一次（失败时确认 stale_base，不写 state）→ 逐仓判定，给新书桌与有缺失子仓的书桌写 state "creating" → git worktree add → 模板与本地配置 → state "ready" → 客户端调用 polydesk.pool.register-workspaces；
@@ -137,7 +137,7 @@ server/legacy-files.ts：清理旧版留下的 POLYDESK_BOARD.md 与 .polydesk-s
 
 
 
-〔已去掉〕三栏汇报协议，见第 9.20 节。经验规则改为 Agent 规则的一段文字，由用户加入主书桌的 AGENTS.md，原文见第 9.20 节。
+〔已去掉〕三栏汇报协议，见第 9.20 节。经验规则改为 Agent 规则的一段文字，由用户加入主书桌的 AGENTS.md，要点见第 9.21 节。
 〔已去掉〕汇报的第一栏：当前工作区的任务，见第 9.20 节。
 〔已去掉〕汇报的第二栏：待办任务，见第 9.20 节。
 〔已去掉〕汇报的第三栏：其他工作区进行中的任务，见第 9.20 节。
@@ -208,8 +208,8 @@ export interface PoolConfig {
   mainDeskName: string;                    // 默认 "work1"
   deskPrefix: string;                      // 默认 "work"
   repos: RepoConfig[];                     // 每个子仓的显式主干
-  knowledgeEngine?: "none" | "maestro" | "evolve"; // 〔已实现〕默认 "none"（通用解耦），可选 "maestro"；〔延后〕"evolve"
-  knowledgeSources?: Array<{ name: string; path: string }>; // 〔已实现〕额外的只读知识来源（如旧书桌目录），默认 []；name 用作链接别名，匹配 ^[A-Za-z0-9_][A-Za-z0-9_-]*$，不得为 main 或 current；path 为已存在的绝对路径，不得是本系统的书桌；两者都不得重复
+  knowledgeEngine?: "none" | "maestro" | "evolve"; // 〔已实现〕默认 "none"，可选 "evolve"；"maestro" 是 v1.x 的旧值，只为读取旧数据保留，等同于没有启用，见第 9.21 节
+  // 〔已去掉〕knowledgeSources：v1.x 的知识来源，作为未知字段原样读写，这个键不得重新使用，见第 9.21 节
   syncFiles: string[];                     // 书桌根目录模板文件，不得落在子仓目录之内，默认 ["AGENTS.md", "paseo.json"]
   copyIgnoredFiles: string[];              // 子仓内被 gitignore 的本地配置（如 ["frontend/.env.local", "backend/src/main/resources/application-local.yml"]）
   cacheDirNames: string[];                 // 拆除时可直接删除的被忽略缓存目录名，默认 ["node_modules", "target", "build", "dist", ".gradle", ".next", ".nuxt", ".venv", "__pycache__", ".pytest_cache", ".turbo", ".cache"]
@@ -231,7 +231,7 @@ registry.json 不可读时，polydesk.pool.list 与 polydesk.desk.status 返回 
 4.1 首版功能与后续版本（未标注即首版；〔已实现〕〔下一版〕〔延后〕的含义见题头「版本范围」）
 模块 A：书桌池页（addScreen + addSidebarHeaderItem；手机端以此侧栏页面为入口）
 注册多仓系统（Pool）：
-输入系统名、总目录路径、主目录名（默认 work1）、书桌前缀（默认 work）；〔已实现〕可选知识引擎（默认 none，可选 maestro；主书桌已有 .workflow/ 时提示可以开启）与知识来源；〔延后〕evolve。
+输入系统名、总目录路径、主目录名（默认 work1）、书桌前缀（默认 work）；〔已实现〕可选知识引擎（默认 none，可选 evolve；主书桌已有 wiki/ 时提示可以开启）。
 校验主目录存在、校验主目录根下不存在 .git（存在则拦截警告），自动发现主目录下全部包含 .git 的子组件仓（支持 2～10+ 个任意数量）。几个目录共用同一个 Git 仓（git common dir 相同，如 linked worktree）时只纳入一个：已保存的优先，其次是主仓本身，再按名称取第一个；其余不作为子仓，并在 warnings 中写明与哪个子仓共用（同一张书桌的各子仓写同名的 rescue ref，一起纳入时不能复位与拆除）。扩容时发现新增子仓也按此规则。
 为每个子仓保存显式主干 defaultRef（ref 全名）：依次尝试 refs/remotes/origin/HEAD（用 git rev-parse --verify 验证其指向）、refs/remotes/origin/main、refs/remotes/origin/master；都探测不到时（如无远端）由用户选择，不回退到 HEAD。
 修改已注册系统的设置：对同一 rootDir（按 realpath 比较，保存的路径不变）重新执行 polydesk.pool.register，只更新传入的 syncFiles、copyIgnoredFiles、cacheDirNames、deskPrefix 与 repos（〔已实现〕以及 knowledgeEngine、knowledgeSources），不重复建池；未传的字段保持不变，不得用默认值覆盖。syncFiles、copyIgnoredFiles、cacheDirNames 传入时整体替换；repos 按 name 更新 defaultRef 或加入新增子仓，不移除未列出的子仓。新的 syncFiles 与 copyIgnoredFiles 在下次对书桌执行 expand 时生效。
@@ -251,7 +251,7 @@ fetch 成功或用户确认使用本地主干之后，对每个子仓先用 git 
 〔延后〕自动生成多模型桥接指针（CLAUDE.md / GEMINI.md / QWEN.md）；
 〔延后〕生成 .env.polydesk（写入 POLYDESK_INDEX=<N>、POLYDESK_NAME=work<N>，供 Spring Boot / 中间件按工位号隔离数据库 Schema、Redis DB 或 MQ 消费组，防止多书桌同时跑联调时抢消费/表结构打架）；
 〔已去掉〕生成 .polydesk-slot.json 与 POLYDESK_BOARD.md，见第 9.20 节；
-〔已实现〕knowledgeEngine 为 "maestro" 时，子仓全部挂载并通过复查之后、state 改为 "ready" 之前调用 KnowledgeAdapter.setupDesk（见模块 C）；必须早于注册 Workspace，因为书桌第一次执行 maestro search 之前建立的链接才会立即生效；已是 ready 的书桌重跑 expand 时也调用，用来补链接。
+〔已实现〕knowledgeEngine 为 "evolve" 时，子仓全部挂载并通过复查之后、state 改为 "ready" 之前，把主书桌的 wiki/ 复制到该书桌（见第 9.21 节）；已是 ready 的书桌重跑 expand 时也复制。失败只产生警告，不影响书桌进入 ready。
 全部子仓为 ready 后把书桌 state 改为 "ready"。job 不调用 Paseo API；job 结束后由客户端调用短 RPC polydesk.pool.register-workspaces，为缺少 paseoWorkspaceId 的 ready 书桌注册 Paseo Local Workspace（跳过忙的书桌）：先用 workspaces.list（带 includeBackground: true，取完全部分页）按书桌路径查重（按模块 B 安全复位的路径规则比较，只认与书桌根目录相等的；realpath 解析失败的视为不相等），已有则复用其 ID，没有才调用 workspaces.create({ source: { kind: "directory", path, projectId } })，projectId 见下文「归到同一个 Paseo 项目」；目录仍在的 ready 书桌已有 paseoWorkspaceId 但该 Workspace 已被归档时，用 workspaces.open(书桌目录) 恢复（取回同一 ID）；workspaces.create 对同一路径会重复登记，不得用于恢复；同一书桌池的 polydesk.pool.register-workspaces 调用串行执行，避免并发时重复创建。state 仍为 creating 的残缺书桌不注册 Workspace，界面显示为不可用并提供「续做」（重跑同一 expand）。〔已实现〕归到同一个 Paseo 项目：workspaces.create 不带 projectId 时，Paseo 为每个目录另建项目，侧栏每张书桌多一组。插件新建 Workspace 时，主书桌已有活动 Workspace 的用它所在的项目，否则用以 rootDir 为根的项目；都没有时以后台 Workspace 登记 rootDir，建出项目后立即归档它。归入的项目记在书桌的 paseoProjectId 中。已有的 Workspace 不移动，没有 paseoProjectId 的书桌按原来的方式恢复。恢复有 paseoProjectId 的书桌：该目录已有活动 Workspace 的直接使用；项目还在的执行 workspaces.open，取回的不在该项目中时归档它，再在组内新建，归档不了则继续使用它；项目已被移除的重新确定项目后新建。侧栏默认把新建的排在前面，所以按编号从大到小登记；主书桌已登记但没有 paseoProjectId 时最先处理，其他书桌才能跟随它。子目录的 Workspace 不归组。
 部分书桌忙或被拒绝（expand）：启动时一次取得范围内全部空闲书桌（含尚未创建的编号）的书桌锁。范围内的书桌全部属于同一个运行中的 expand job，且 syncTemplates 与 forceOverwriteTemplates 都与它相同时，返回该 job 的 jobId；否则跳过忙的书桌（step 为 skipped，说明占用它的 jobId），其余书桌照常处理。某张书桌被拒绝（dir_exists 或 check_failed）不影响其他书桌，原因写在该书桌的 step 中。
 安全拆除书桌（Remove Desk）：严禁直接 rm -rf（否则会在 6～7 个子仓留下僵尸 worktree 锁死分支）。拆除不再与复位共用同一套检查，按「fetch → 预检全部仓 → 用户确认 → 归档并核对 archivedAt → 重新检查 → 写 rescue ref → 移除 worktree」的顺序执行：
@@ -260,7 +260,7 @@ fetch 成功或用户确认使用本地主干之后，对每个子仓先用 git 
 拆除逐仓判定：残缺、目录丢失、拆除未完成的书桌同样可以拆除，预检与执行都按 git worktree list --porcelain 与磁盘对照逐仓判定，不因目录缺失返回 check_failed。工作区完整（判定与建桌的 ready 相同）：执行上述全部检查；目录缺失但仍有登记：跳过工作区检查，执行时先按登记中的 HEAD 写 rescue ref，再 git worktree remove <deskRepo>；interrupted_add：跳过工作区检查，执行时先按登记中的 HEAD 写 rescue ref，把残留目录移入隔离区，再依次 git worktree unlock <deskRepo>、git worktree remove <deskRepo>；既无登记也无目录：视为已移除；其余组合（目录存在但没有登记，登记与目录都在但不满足 ready，或登记因其他原因 locked）：不做任何改动，返回 check_failed，说明原因并提示用户手工处理，用户移走残留目录或解锁后可以继续。登记中的 HEAD 不是有效提交时没有提交需要保管，不写 rescue ref。例外：目录缺失或 interrupted_add 的子仓，其登记目录（主仓 .git/worktrees/<id>/）中的 modules/ 非空，或有 autostash（rebase-merge/autostash、rebase-apply/autostash、MERGE_AUTOSTASH）时归入「其余组合」，无法读取时按检查失败处理，不移除登记（目录不在时 git 不检查这些内容，会连同其中未推送的提交与未提交的改动一起删除）；仍有进程在对该路径执行 git worktree 命令时同样归入「其余组合」（daemon 重启后旧的 git 会继续运行，其中 worktree add 失败时按路径删除目录与登记，即使该路径已重新挂载），只在 Linux 上检测（读取 /proc）；建桌、续做与重建同样适用。
 拆除归档（同步）：用户确认后，带 confirmedHeads 的执行调用通过重做的预检，再把书桌 state 写为 "removing"，同时把将要归档的目录写入书桌记录的 archivedDirs（与其中尚未恢复的合并），然后归档书桌 Workspace 与已确认的子目录 Workspace（没有 Workspace 时跳过），并逐个核对 archivedAt。有 running 或待审批 Agent 时归档会正常 resolve，但 archivedAt 为 null 并带 agents.running 警告；任一 archivedAt 为 null 即中止，用 workspaces.open(目录) 恢复本次已归档的 Workspace（恢复成功的从 archivedDirs 移除），书桌 state 恢复为归档前的值（原为 "removing" 则保持 "removing"），不改动任何仓。归档会直接结束终端与服务且不发警告，所以终端与服务的确认必须在归档之前完成。
 拆除的书桌锁：带 confirmedHeads 的执行调用在重做预检、写 state 与归档之前先取得书桌锁；书桌忙时返回 desk_busy，不写 state、不归档。预检未通过、归档中止或途中抛错时，先恢复再释放，恢复本身出错也要释放；job 启动后由 job 持有到结束（见第 5 节「书桌锁的释放」）。
-拆除执行（job）：（〔已实现〕knowledgeEngine 为 "maestro" 时先收集该书桌的经验，见第 8.4 节，失败只警告）重新执行全部 Git 硬拦截与软警示检查（HEAD 与 confirmedHeads 不一致返回 head_changed，工作区、进行中操作或忽略文件清单出现未确认的新内容返回对应的 blockedReason 或 needsConfirm，不改动任何仓）→ 把确认过的忽略散文件备份到 $PASEO_HOME/plugin-data/paseo-polydesk/backups/<poolId>/<desk>/<timestamp>/（目录权限 0700、文件 0600；满 30 天后在插件启动时清理，界面显示到期日），任一文件备份失败即中止，不移除任何仓 → 每个子仓写 rescue ref，写入失败即中止，不移除任何仓 → 逐仓执行 git worktree remove <deskRepo>（不带 --force，不执行 git worktree prune；〔已实现〕子仓 .workflow 中被忽略的目录先移入隔离区，见第 8.4 节）→ 清理书桌根目录：〔已实现〕knowledgeEngine 为 "maestro" 时，先停止该书桌的搜索进程（失败只警告），再把 <deskPath>/.workflow 改名移入隔离区 <rootDir>/.polydesk-quarantine/<desk>-.workflow-<timestamp>/.workflow（保留名为 .workflow 的一层，否则 Maestro 读不到；不删除，因为其中有该书桌的 Session 记录与可能没有收集完的经验，留在原处则同一编号不能重建），改名失败则保留并列出，目录不存在则跳过，改名起即视为已开始改动，此后失败的 state 保持 "removing"；只删除内容未变的插件生成文件（与主书桌当前同名文件内容相同即视为未变，否则保留；旧版的 POLYDESK_BOARD.md 与 .polydesk-slot.json 按文件内的内容哈希与所属的池判断，另存的 .edited-* 副本一律保留并列出，见第 9.20 节），再用非递归的 fs.rmdir，目录非空则保留并列出剩余内容（删除失败的文件也算剩余内容，不中止）→ 删除 registry 中的书桌记录。
+拆除执行（job）：重新执行全部 Git 硬拦截与软警示检查（HEAD 与 confirmedHeads 不一致返回 head_changed，工作区、进行中操作或忽略文件清单出现未确认的新内容返回对应的 blockedReason 或 needsConfirm，不改动任何仓）→ 把确认过的忽略散文件备份到 $PASEO_HOME/plugin-data/paseo-polydesk/backups/<poolId>/<desk>/<timestamp>/（目录权限 0700、文件 0600；满 30 天后在插件启动时清理，界面显示到期日），任一文件备份失败即中止，不移除任何仓 → 每个子仓写 rescue ref，写入失败即中止，不移除任何仓 → 逐仓执行 git worktree remove <deskRepo>（不带 --force，不执行 git worktree prune；〔已实现〕子仓中被忽略的 .evolve 与 .workflow 目录先移入隔离区，见第 9.21 节）→ 清理书桌根目录：〔已实现〕把 .evolve、.workflow、.maestroignore 与改动过的 wiki/ 移入隔离区，删除没有改动过的 wiki/ 与 .codegraph（见第 9.21 节），开始移动或删除即视为已开始改动，此后失败的 state 保持 "removing"；只删除内容未变的插件生成文件（与主书桌当前同名文件内容相同即视为未变，否则保留；旧版的 POLYDESK_BOARD.md 与 .polydesk-slot.json 按文件内的内容哈希与所属的池判断，另存的 .edited-* 副本一律保留并列出，见第 9.20 节），再用非递归的 fs.rmdir，目录非空则保留并列出剩余内容（删除失败的文件也算剩余内容，不中止）→ 删除 registry 中的书桌记录。
 拆除中止（job）：在第一次改动任何子仓（残留目录移入隔离区、git worktree unlock 或 git worktree remove）之前中止的，不论原因（重新检查未通过、忽略文件备份失败、rescue ref 写入失败或抛错），都把书桌 state 恢复为归档前的值（原为 "removing" 则保持 "removing"），再释放锁并推送结束快照；客户端随后调用 polydesk.pool.register-workspaces 恢复 Workspace（归档时结束的终端与服务不会恢复）。之后书桌可以照常使用，也可以重新拆除。已写的备份与 rescue ref 保留，按各自的规则清理。恢复 state 时写入失败，或 daemon 在归档后、job 结束前重启的，书桌仍为 "removing"。
 归档后的恢复：polydesk.pool.register-workspaces 遇到书桌记录中有 archivedDirs 时，不论 state，先对其中仍存在的目录逐个执行 workspaces.open，成功的与目录已不存在的从记录中移除，失败的保留到下次；open 书桌根目录返回的 ID 与登记不同时，更新 paseoWorkspaceId。只对这份清单中的目录这样做，因为 open 没有登记过的目录会新建 Workspace。同一目录归档了多个 Workspace 时，只恢复 open 返回的那一个。
 拆除后书桌根目录仍有内容时，提示用户：该目录不再由插件管理，会使同一编号重新建桌被拒绝（dir_exists），须先自行移走剩余内容。
@@ -269,7 +269,7 @@ fetch 成功或用户确认使用本地主干之后，对每个子仓先用 git 
 可恢复提交：总览页列出各仓由 rescue ref（refs/polydesk/rescue/<desk>/<timestamp>）保管、且未被本地分支、tag 或该仓主干 defaultRef 包含的提交，由用户选择恢复为分支或删除。
 冗余 rescue ref 的自动删除：插件启动时与列出时，对每个 rescue ref 执行 git rev-list --count <sha> --not --branches --tags <defaultRef>，命令成功且结果为 0 才算冗余，自动删除；结果不为 0，或命令出错（含 defaultRef 不存在）时一律保留并列出。其他远端分支不算：远端删除分支后，fetch 会移除对应的 ref，提交就可能不再有任何 ref；本地分支与 tag 不受插件的 fetch 影响（见第 6 节「fetch 的固定命令」）。归属标记不符或 Git 版本过低时不自动删除。
 两条规则不要混用：上一条只决定能否删除 rescue ref，不使用 --remotes；状态看板的 detached 提交数与复位、拆除时的 detached_commits 提示（见模块 B）只用来提醒用户，仍把全部远端 ref 计入。
-隔离区：总览页列出 <rootDir>/.polydesk-quarantine/ 下的残留目录（〔已实现〕含拆除时移入的 .workflow），插件不自动删除，由用户手动清理。
+隔离区：总览页列出 <rootDir>/.polydesk-quarantine/ 下的残留目录（〔已实现〕含拆除时移入的 .evolve、.workflow 与 wiki），插件不自动删除，由用户手动清理。
 忽略文件备份：总览页列出现有备份与到期日，包括已注销的书桌池留下的备份。隔离区与备份的清单都由 polydesk.pool.list 返回。
 〔已去掉〕全局任务账本 Tab（Board View），见第 9.20 节。
 〔已去掉〕任务的增、改、删除、完结与从 Maestro 导入待办，见第 9.20 节。
@@ -280,7 +280,7 @@ fetch 成功或用户确认使用本地主干之后，对每个子仓先用 git 
 挂载位置：locations: ["workspace", "explorer"]，同时在纳管书桌顶部注册 addHeaderButton 快捷入口。addHeaderButton 必须按纳管书桌的 workspaceId 逐个注册（没有「全部 Workspace」的写法），随书桌增减动态维护，清理时调用其返回对象的 remove()。手机宽度下 Workspace 标签切换器打不开插件面板，手机端改从模块 A 的侧栏页面进入。
 
 顶部：显示当前书桌身份（work3）与书桌健康状态（见第 3.4 节）。
-〔已实现〕使用情况：显示「正在查看 <分支>」（见第 9.19 节）、「空闲」、「使用中」或「暂时无法确认」（健康状态不正常，或有仓库检查失败），空闲的规则见模块 A 的书桌池总览；只在 knowledgeEngine 为 "maestro" 或正在查看分支时显示。knowledgeEngine 为 "maestro" 时，另显示知识链接是否有效、主书桌的待审经验条数与「审核知识」入口（见第 8.4 节）。〔已去掉〕当前任务与「完成并重置」，见第 9.20 节。
+〔已实现〕使用情况：显示「正在查看 <分支>」（见第 9.19 节）、「空闲」、「使用中」或「暂时无法确认」（健康状态不正常，或有仓库检查失败），空闲的规则见模块 A 的书桌池总览；只在 knowledgeEngine 为 "evolve" 或正在查看分支时显示。knowledgeEngine 为 "evolve" 时，另显示该书桌的 Wiki 是不是最新（见第 9.21 节）。〔已去掉〕当前任务与「完成并重置」，见第 9.20 节。
 多仓状态看板（受控并发扫描全部子组件）：
 展示每个组件的：名称、当前分支（或 detached @ sha）、未提交文件数、未推送提交数（unpushedCommits：不在任何远端分支上的提交，detached 时同样计算；defaultRef 是本地分支且该仓没有任何远端 ref 时，相对该主干计算）、没有 upstream 或 upstream 已被删除、落后远程数（behind，相对 upstream；detached 或没有可用 upstream 时相对该仓的 defaultRef）、进行中操作（rebase / merge / cherry-pick / revert / bisect）。状态扫描同步返回，总预算不超过 20s；任一检查命令失败、超时或输出被截断的组件显示为「检查失败」，不得显示为 clean。
 提供「获取远端更新」按钮（以 job 执行；绝不在打开页面时自动全量 fetch，避免 70 个 worktree 风暴）：按主仓去重，同一主仓只 fetch 一次（命令与远端的确定方式见第 6 节「fetch 的固定命令」），所有书桌共享新的远程 ref；逐仓报告失败，不得静默忽略。显示上次成功 fetch 的时间：以本插件进程内记录的最近一次成功 fetch 为准；没有记录时，取本次 fetch 开始之前读到的主仓非空 FETCH_HEAD 的修改时间；都没有则显示「未知」；fetch 失败不更新该时间（git fetch 在连接远端之前就会清空 FETCH_HEAD 并更新其修改时间）。涉及多个主仓时取其中最早的，任一主仓为未知则显示「未知」。〔延后〕拉取后自动顺带刷新当前分支的合并状态探测。
@@ -296,12 +296,12 @@ startTask 的保留与清除：用同一分支名重跑时保留已有起点，�
 主书桌（isMain: true）强制禁止复位（UI 隐藏 + 后端硬拦截）；
 硬拦截（任一触发即拒绝，不改动任何仓）：书桌 state 不是 "ready" → desk_not_ready；任意组件 git status --porcelain=v2 --branch --untracked-files=all --ignore-submodules=none 有文件条目 → dirty，并红字高亮脏组件名单；存在进行中操作 → operation_in_progress；任一检查命令非 exit 0、超时、输出被截断，存在 skip-worktree / assume-unchanged 条目，或 git rev-parse --show-toplevel 与预期路径不符 → check_failed；属于该书桌的 Agent 有 running 或待审批的 → active_agent（用 agents.list 与 workspaces.list 查询，都带 includeBackground: true 并按 pageInfo.nextCursor 取完全部分页；路径规则：对书桌根目录与 Paseo 记录的 cwd / Workspace 路径两侧，各取原路径和 realpath 比较，任一组合中后者等于书桌根目录，或以「书桌根目录 + 路径分隔符」开头，即视为属于该书桌，desk-1 不匹配 desk-10；目录已不存在时，取最近的仍存在的上级目录的 realpath 再拼上其余部分；其他情况下 realpath 解析失败（如悬空 symlink、无权限）→ check_failed，不得当作无活动）；Agent、Workspace、终端或服务的查询报错 → check_failed；
 软警示（需用户确认，UI 按类列在确认清单中，见第 9.3 节）：具名分支 ahead > 0、没有 upstream，或 upstream 已被删除 → unpushed（按上述 git status 输出判断：没有 branch.ab 行即为后两种，不得当作 ahead = 0，也不返回 check_failed；PR 合并后远端自动删除分支属于这种情况）；HEAD 上有不被任何分支、tag 或远程 ref 包含的提交（git rev-list --count HEAD --not --branches --tags --remotes 大于 0；此处计入远端 ref，与模块 A「冗余 rescue ref 的自动删除」不是同一条规则）→ detached_commits；不带条件调用 terminals.list 后按上述路径规则过滤 cwd，发现终端 → terminals（PolyDesk 无法检测其中是否有正在运行的程序，清单中写明「请确认其中没有正在运行的程序」）；全部匹配的 Workspace 中 scripts[].lifecycle 为 running 的服务 → services。确认必须绑定所见内容：入参 confirmedHeads: { repo, headSha }[]、confirmedTerminalIds、confirmedServiceNames。不带 confirmedHeads 的调用只做预检，返回上述结果与全部组件的 HEAD，不启动 job；执行必须带 confirmedHeads，覆盖全部组件，服务端先重做预检，HEAD 与 confirmedHeads 不一致返回 head_changed，一致的组件视为已确认其 unpushed 与 detached_commits，其他未确认的内容返回 needsConfirm 与对应清单；
-通过后以 job 执行：（〔已实现〕knowledgeEngine 为 "maestro" 时先收集该书桌的经验，见第 8.4 节，失败只警告）每个主仓按「获取远端更新」的方式 fetch 一次；fetch 失败时不得静默忽略，返回 needsConfirm: ["stale_base"] 与上次成功 fetch 的时间（取法见上方「获取远端更新」），用户带 confirmStaleBase: true 重试后复位到本地已知主干并注明可能过时 → 主干失效检查（见第 6 节）→ 重新执行全部 Git 硬拦截与软警示检查（job 不调用 Paseo API，Agent、终端与服务只在同步预检中检查）：HEAD 与 confirmedHeads 不一致返回 head_changed，出现未确认的新内容（与本次执行调用的预检结果相比，如 fetch 后才出现的 unpushed、detached_commits）返回对应的 blockedReason 或 needsConfirm，不改动任何仓，要求重新确认 → 每个组件写 rescue ref（git update-ref refs/polydesk/rescue/<desk>/<timestamp> <headSha> ""，写入失败即中止）→ git switch --no-overwrite-ignore --detach <defaultRef>（严禁 git checkout、-f、reset --hard）→ 逐仓记录结果，全部成功后清除书桌记录的 startTask，中途失败时列出已复位与未复位的组件。
+通过后以 job 执行：每个主仓按「获取远端更新」的方式 fetch 一次；fetch 失败时不得静默忽略，返回 needsConfirm: ["stale_base"] 与上次成功 fetch 的时间（取法见上方「获取远端更新」），用户带 confirmStaleBase: true 重试后复位到本地已知主干并注明可能过时 → 主干失效检查（见第 6 节）→ 重新执行全部 Git 硬拦截与软警示检查（job 不调用 Paseo API，Agent、终端与服务只在同步预检中检查）：HEAD 与 confirmedHeads 不一致返回 head_changed，出现未确认的新内容（与本次执行调用的预检结果相比，如 fetch 后才出现的 unpushed、detached_commits）返回对应的 blockedReason 或 needsConfirm，不改动任何仓，要求重新确认 → 每个组件写 rescue ref（git update-ref refs/polydesk/rescue/<desk>/<timestamp> <headSha> ""，写入失败即中止）→ git switch --no-overwrite-ignore --detach <defaultRef>（严禁 git checkout、-f、reset --hard）→ 逐仓记录结果，全部成功后清除书桌记录的 startTask，中途失败时列出已复位与未复位的组件。
 对话清零引导：复位成功后在 UI 提示旧会话仍保留之前工作的上下文，并提供跳转到该书桌的入口，由用户在书桌中自行新建 Agent 会话；插件不自动创建 Agent（创建 Agent 必须指定 provider/model，API 也无法打开空白草稿页）。
-模块 C：〔已实现〕可选知识底座适配器（server/knowledge-adapter.ts）
-〔已实现〕首版不接入任何知识引擎；knowledgeEngine 为 "none" 或缺失时不调用适配器，行为与首版完全相同。适配器的任何失败都只产生警告（写入该书桌的 step），不影响书桌进入 ready。接口：
+模块 C：〔已实现〕可选知识引擎（server/wiki.ts、server/proposals.ts 与 server/code-index.ts），见第 9.21 节
+〔已实现〕knowledgeEngine 不是 "evolve" 时不启动任何 evolve 进程，也不复制 Wiki。知识引擎的任何失败都只产生警告（写入该书桌的 step），不影响书桌进入 ready，也不影响复位与拆除。〔已去掉〕MaestroAdapter 的接口：
 ts
-export interface KnowledgeAdapter { // Checked<T> 见 server/types.ts
+export interface KnowledgeAdapter { // 〔已去掉〕v2.0.0 起没有这个接口，以下只作历史记录
   readonly id: "maestro" | "evolve";
   setupDesk(params: { // 建桌、补挂与续做时调用，可重复执行
     mainDeskPath: string;
@@ -312,15 +312,15 @@ export interface KnowledgeAdapter { // Checked<T> 见 server/types.ts
     // 〔已去掉〕listIssues，见第 9.20 节
     // 经验回流的收集与读取待审区见第 8.4 节，签名由实现决定
 }
-〔已实现〕MaestroAdapter（可选；以下行为除另有说明外，在 Maestro 0.5.91 上实测，2026-12-25）。前提：PATH 中能找到 maestro，且主书桌已有 .workflow/。不满足时跳过并说明原因；插件不替用户初始化主书桌。Windows 首批不支持，按找不到 maestro 处理。提示中写明查找的是 daemon 的 PATH，它可能与终端不同。<deskPath>/.workflow 是 symlink 或不是目录时整个跳过并警告，否则会写进它指向的目录（可能就是主书桌）。
-〔已实现〕setupDesk：主书桌执行 maestro workspace identity init（可重复执行，ID 不变）；创建 <deskPath>/.workflow/，project.md 与 state.json 仅在不存在时写入（前者复制自主书桌，后者为 {"version":"3.0","status":"idle","sessions":[]}），严禁复制 repository.json 与 config.json；在书桌执行 identity init；用 maestro workspace list --json 核对已有链接，缺少时才执行 link（同名重复 link 会以退出码 1 失败）；同名链接指向其他目录时只警告，不改动。
-〔已实现〕链接主书桌：maestro workspace link <主书桌绝对路径> --name main --share spec,knowhow,domain，只读，不带 --write：带写权限时书桌能用 --repo main 写回，但查重只读本书桌的知识库，近似重复会直接入库；经验改由第 8.4 节的流程回到主书桌。链接知识来源：对 knowledgeSources 逐个执行 link <path> --name <name> --share knowhow,domain，不共享 spec，不授予写权限。不接旧规范的原因：接入 4 份后，探索与规划类子代理启动时应注入约 272 KB，经管道传输 3 次都被截断成无效 JSON，规范反而可能注入不进去（没有在真实 Claude Code 中验证后果）；通用子代理的注入从 314 字节增至约 12 KB。旧规范由用户筛选后写入主书桌，插件不做复制与合并。链接不会传递，所以每张书桌都要各自链接全部来源；来源目录不会被写入。从设置中移除来源时，已有书桌上的链接不自动删除，界面给出 unlink 命令。
-〔已实现〕给已经用过的书桌补链接：搜索进程只在启动时读取链接，磁盘上的索引也不随链接更新，补链接之后须执行 maestro search-daemon stop 并删除 <deskPath>/.workflow/wiki-index.json（可重建的索引），否则搜不到新来源。只在本次确实新增了链接时执行。书桌中的经验默认只写入本书桌，其他书桌看不到，由第 8.4 节的流程回到主书桌。搜索进程的启动与停止都有延迟：停止之前先等 search-daemon-spawning 消失（最多 2 秒），停止之后等 search-daemon.json 消失（最多 5 秒），再删除索引或移动目录。
-〔延后〕EvolveAdapter（预留骨架）：后续对接 self-evolving-workflow 的 .evolve/config.json components 与 evolve skill link。
+〔已去掉〕MaestroAdapter 的前提与限制，见第 9.21 节。
+〔已去掉〕setupDesk：为书桌建立 .workflow/ 与仓库标识，见第 9.21 节。
+〔已去掉〕链接主书桌与知识来源，见第 9.21 节。
+〔已去掉〕给已经用过的书桌补链接，见第 9.21 节。
+〔已实现〕对接 evolve，见第 9.21 节。没有采用适配器接口：只有一个引擎，直接实现更简单。
 4.2 〔延后〕进阶功能（首版跑稳后迭代）
 〔延后〕自动上下文注入（多模型兜底）：通过 server.addHook("agent.create.before") 自动给分身书桌的 Agent 注入极短的书桌身份提示（如当前是 work3、所在分支），即使轻量国产模型未主动翻读 AGENTS.md 也不会串台。
 〔延后〕并发完工桌面/手机推送：通过 server.addHook("agent.turn.after") 监听分身书桌非后台 Agent 完成/失败，调用 server.notifications.send() 推送通知提醒人工验收与审批知识沉淀。
-〔延后〕主书桌一键知识体检：在 Maestro / Evolve 模式下，为 work1 面板提供快捷触发 /maestro-knowledge audit 或 evolve kb lint 的按钮。
+〔延后〕主书桌一键知识体检：为 work1 面板提供快捷触发 evolve kb lint 的按钮。
 〔延后〕磁盘占用看板与构建缓存清理：统计各书桌体积，辅助清理过期前端构建缓存。
 5. RPC 契约总表（shared/rpc.ts）
 
@@ -367,29 +367,29 @@ export interface JobSnapshot {
 }
 RPC Name	Input 关键字段	Output 关键字段	说明
 polydesk.pool.list	{}	{ pools: PoolSummary[], backups: Array<{ poolId, desk, path, expiresAt }>, registryError?: { path, message } }（PoolSummary 含 PoolConfig 的当前设置与 quarantine: Array<{ path, createdAt }>、〔已实现〕keptTaskFiles?: string[]；每张书桌含 state、health、healthDetail?、activeJobId?）	同步：列出全部已注册系统与书桌（不触发 git fetch）、各池隔离区的残留目录，以及全部忽略文件备份与到期日（含已注销的池）；registry.json 不可读时返回 registryError；〔已实现〕附各书桌中会一直保留的旧版任务文件（keptTaskFiles，绝对路径，以磁盘上的文件为准，没有时省略，规则见第 9.20 节），界面据此提示，用户删除这些文件后不再提示
-polydesk.pool.register	{ name, rootDir, mainDeskName?, deskPrefix?, syncFiles?, copyIgnoredFiles?, cacheDirNames?, repos?: RepoConfig[] }	{ ok, pool?, discoveredRepos: Array<{ name, defaultRef?, candidateRefs: string[], hasSubmodules }>, needsDefaultRef: string[], blockedReason?, warnings }	同步：注册系统并自动发现主目录下全部子 Git 仓，为每仓保存显式主干（探测不到的仓列入 needsDefaultRef，由用户从该仓的 candidateRefs（可选主干的 ref 全名）中选择后带 repos 重试，不回退到 HEAD）；对已注册的同一 rootDir（按 realpath 比较）重新执行即更新传入的设置，未传的保持不变，不重复建池，可更新的字段与限制见第 4.1 节；以独占创建写 <rootDir>/.polydesk-owner.json，已属于其他 registryId 时返回 not_owner；含已初始化 submodule 的子仓在 warnings 中提示不支持拆除；〔已实现〕输入增加 knowledgeEngine、knowledgeSources，输出增加 maestroDetected?（主书桌已有 .workflow/，界面据此提示可以开启）；〔延后〕agentBridgeFiles 输入
+polydesk.pool.register	{ name, rootDir, mainDeskName?, deskPrefix?, syncFiles?, copyIgnoredFiles?, cacheDirNames?, repos?: RepoConfig[] }	{ ok, pool?, discoveredRepos: Array<{ name, defaultRef?, candidateRefs: string[], hasSubmodules }>, needsDefaultRef: string[], blockedReason?, warnings }	同步：注册系统并自动发现主目录下全部子 Git 仓，为每仓保存显式主干（探测不到的仓列入 needsDefaultRef，由用户从该仓的 candidateRefs（可选主干的 ref 全名）中选择后带 repos 重试，不回退到 HEAD）；对已注册的同一 rootDir（按 realpath 比较）重新执行即更新传入的设置，未传的保持不变，不重复建池，可更新的字段与限制见第 4.1 节；以独占创建写 <rootDir>/.polydesk-owner.json，已属于其他 registryId 时返回 not_owner；含已初始化 submodule 的子仓在 warnings 中提示不支持拆除；〔已实现〕输入增加 knowledgeEngine（只接受 none 与 evolve），输出增加 wikiDetected?（没有启用 evolve 而主书桌已有 wiki/，界面据此提示可以开启）；〔延后〕agentBridgeFiles 输入
 polydesk.pool.unregister	{ poolId, confirmedDeskNames?: string[] }	{ ok, blockedReason?, needsConfirm?: NeedsConfirm[], desks?: string[], activeJobId? }	同步：注销书桌池，只删除 registry 中的池记录，以及 registryId 属于本插件的 <rootDir>/.polydesk-owner.json；不改动书桌目录、worktree、Paseo Workspace、rescue ref 与忽略文件备份；标记属于其他 registryId 时返回 not_owner；池中仍有分身书桌时返回 needsConfirm desks_exist 与书桌清单 desks，带 confirmedDeskNames 重试，与当前书桌不一致时重新要求确认；该池有书桌忙时拒绝，返回 desk_busy 与 activeJobId
 polydesk.pool.takeover	{ rootDir }	{ ok, blockedReason?, previousRegistryId? }	同步：用户确认后手动接管，把 <rootDir>/.polydesk-owner.json 改写为本插件的 registryId；标记缺失或无法读取时同样写入，不返回 previousRegistryId
 polydesk.pool.expand	{ poolId, startIndex, endIndex, syncTemplates?, forceOverwriteTemplates?, confirmStaleBase?: boolean }	{ jobId?, blockedReason?, needsDefaultRef?: string[] }（模板差异警告、按书桌的拒绝原因与逐仓结果在 JobSnapshot 的 steps 中）	job：startIndex、endIndex 为不小于 2 的整数（1 固定为主书桌）；幂等批量建桌、扩容、补挂新增子仓，并续做残缺与目录丢失的书桌（逐仓按 ready / interrupted_add / missing 判定，其余组合返回 check_failed 且不改动该书桌）；state 为 removing 的书桌与忙的书桌跳过；启动 job 前发现新增子仓并探测主干，探测不到时不启动 job，返回 needsDefaultRef，由用户选择后经 polydesk.pool.register（带 repos）保存再重试；job 中 fetch 失败时不挂载任何子仓、不改动书桌 state，返回 needsConfirm stale_base 与上次成功 fetch 的时间，带 confirmStaleBase: true 重试后使用本地已知主干；拷贝本地忽略配置；forceOverwriteTemplates 覆盖模板前先备份原文件；不调用 Paseo API；〔延后〕enableWrite 输入、.env.polydesk 与多模型桥接
 polydesk.pool.register-workspaces	{ poolId }	{ blockedReason?, results: Array<{ desk, workspaceId?, status: "registered" | "existing" | "restored" | "skipped" | "error", message? }> }	同步：为缺少 paseoWorkspaceId 的 ready 书桌注册 Paseo Workspace（同一书桌池的调用串行执行；先用 workspaces.list 按书桌路径查重，比较规则见第 4.1 节，带 includeBackground: true 并取完全部分页，已有则复用其 ID，没有才 workspaces.create，并归到同一个 Paseo 项目，规则见第 4.1 节）；已有 paseoWorkspaceId 且目录仍在的书桌，state 为 removing，或 state 为 ready 而该 Workspace 已被归档时，用 workspaces.open(书桌目录) 恢复（有 paseoProjectId 的还要核对所属项目），没有 paseoWorkspaceId 的 removing 书桌跳过；creating 书桌与忙的书桌跳过；书桌不忙而记录中有 archivedDirs 时，不论 state 与上述跳过条件，都先恢复其中的目录，见第 4.1 节「归档后的恢复」；可重复执行
 polydesk.job.watch	{ jobId, attempt?: number }	事件：JobSnapshot	订阅（defineSubscription）：首个事件为完整快照，此后每次变化推送完整快照；job 不存在时推送 status: "lost"；attempt 只用于 error 后改变 input 重新订阅
-polydesk.desk.status	{ workspaceDir }	{ isManaged, isMain, poolId?, deskName?, deskState?, health?: DeskHealth, healthDetail?, activeJobId?, lastFetchAt?, repos: RepoGitStatus[], warnings, registryError?: { path, message } }（RepoGitStatus：{ repo, check: "ok" | "failed", checkMessage?, headSha?, branch?, dirtyFiles?, upstream?: "tracking" | "none" | "gone", ahead?, behind?, detachedCommits?, unpushedCommits?, operations? }；check 为 failed 时只有 repo、check、checkMessage；detached 时省略 branch 与 upstream；ahead 只在 upstream 为 tracking 时给出）	同步（总预算不超过 20s）：workspaceDir 按第 4.1 节模块 B 安全复位的路径规则与书桌根目录比较，只认相等的，其他带 workspaceDir 的 RPC 相同；受控并发扫描当前书桌全部子仓的分支、脏状态、未推送数、detached 提交数、ahead/behind 与进行中操作；查询失败的仓标为检查失败，不显示为 clean；registry.json 不可读时返回 registryError；〔已实现〕knowledgeStatus?: { linked, detail? }（读取失败时省略）；〔延后〕presets
+polydesk.desk.status	{ workspaceDir }	{ isManaged, isMain, poolId?, deskName?, deskState?, health?: DeskHealth, healthDetail?, activeJobId?, lastFetchAt?, repos: RepoGitStatus[], warnings, registryError?: { path, message } }（RepoGitStatus：{ repo, check: "ok" | "failed", checkMessage?, headSha?, branch?, dirtyFiles?, upstream?: "tracking" | "none" | "gone", ahead?, behind?, detachedCommits?, unpushedCommits?, operations? }；check 为 failed 时只有 repo、check、checkMessage；detached 时省略 branch 与 upstream；ahead 只在 upstream 为 tracking 时给出）	同步（总预算不超过 20s）：workspaceDir 按第 4.1 节模块 B 安全复位的路径规则与书桌根目录比较，只认相等的，其他带 workspaceDir 的 RPC 相同；受控并发扫描当前书桌全部子仓的分支、脏状态、未推送数、detached 提交数、ahead/behind 与进行中操作；查询失败的仓标为检查失败，不显示为 clean；registry.json 不可读时返回 registryError；〔已实现〕wikiStatus?: { synced, detail? }（没有启用 evolve、主书桌或读取失败时省略）；〔延后〕presets
 polydesk.desk.fetch-all	{ workspaceDir }	{ jobId?, blockedReason?, activeJobId? }	job：对当前书桌全部子仓按主仓去重执行 fetch（命令见第 6 节「fetch 的固定命令」），逐仓报告失败，不静默忽略；打开拆除对话框时客户端先执行本 job；〔延后〕顺带刷新合并状态探测
 polydesk.desk.start-task	{ workspaceDir, mode: "new", branchName, repos, confirmStaleBase?: boolean }（不再实现 mode: "reopen"，改用 polydesk.desk.open-branch，见第 9.19 节）	{ ok, jobId?, blockedReason?, activeJobId?, blockedRepos?: Array<{ repo, reason: BlockedReason, message }> }	同步预检 + job：书桌 state 不是 ready（desk_not_ready）、工作区不干净、存在进行中操作、已有同名本地分支（branch_exists，重跑时已完成的组件除外，见第 4.1 节）或检查失败时拒绝且不改动任何仓；job 中每主仓 fetch 一次（失败时不改动任何仓，返回 needsConfirm stale_base 与上次成功 fetch 的时间，带 confirmStaleBase: true 重试后以本地已知主干为起点）→ 重新执行全部 Git 检查 → 每仓写 rescue ref → 记录起点 → git switch --no-overwrite-ignore --no-track -c <branch> <起点 sha>
-polydesk.desk.reset	{ workspaceDir, confirmedHeads?: { repo, headSha }[], confirmedTerminalIds?: string[], confirmedServiceNames?: string[], confirmStaleBase?: boolean }	{ ok, jobId?, blockedReason?, message?, activeJobId?, needsConfirm?: NeedsConfirm[], blockedRepos: Array<{ repo, reason: BlockedReason, message }>, heads: Array<{ repo, headSha, unpushed, detachedCommits, unpushedCommits?, upstream? }>（后两项见第 9.3 节）, terminals: Array<{ id, name, cwd }>, services: Array<{ scriptName, workspaceId, directory }> }	同步预检 + job：不带 confirmedHeads 的调用只做预检并返回全部子仓的 heads，不启动 job；执行必须带 confirmedHeads，覆盖全部子仓；硬拒绝 main_desk、desk_not_ready、dirty、operation_in_progress、check_failed、active_agent、not_owner、git_too_old、desk_busy；unpushed（含没有 upstream 与 upstream 已被删除）、detached_commits、terminals、services 须绑定内容确认；job 中 fetch 失败返回 needsConfirm stale_base 与上次成功 fetch 的时间；fetch 之后重新执行全部 Git 硬拦截与软警示检查，HEAD 与 confirmedHeads 不一致返回 head_changed，出现未确认的新内容返回对应的 blockedReason 或 needsConfirm；blockedReason 为 check_failed 时，message 给出具体原因；〔已实现〕job 开头先收集该书桌的经验（第 8.4 节）
-polydesk.desk.remove	{ poolId, deskName, confirmedHeads?, confirmedTerminalIds?, confirmedServiceNames?, confirmedIgnoredFiles?: string[], confirmedIgnoredDirs?: string[], confirmedMovedDirs?: string[], confirmedWorkspaceIds?: string[], confirmStaleBase?: boolean }	{ ok, jobId?, blockedReason?, message?, activeJobId?, needsConfirm?: NeedsConfirm[], lastFetchAt?, blockedRepos（元素同 polydesk.desk.reset）, heads, terminals, services（三者的元素同 polydesk.desk.reset）, ignoredFiles: string[], ignoredDirs: Array<{ path, sizeBytes: number | null, isCache, isMoved?: boolean }>, movesWorkflow?: boolean, otherWorkspaces: Array<{ workspaceId, directory }>, archived: Array<{ workspaceId, archivedAt: string | null }> }	同步预检与归档 + job：客户端先执行 polydesk.desk.fetch-all，完成后再调用；不带 confirmedHeads 的调用只做预检，不写 state、不归档；执行必须带 confirmedHeads，覆盖全部工作区完整的子仓（没有时传空数组），服务端先重做预检，HEAD 与 confirmedHeads 不一致返回 head_changed；预检只做本地检查并返回上次成功 fetch 的时间，本插件进程内该书桌没有成功的 fetch 记录或最近一次 fetch 失败时返回 needsConfirm stale_base（不计跳过 fetch 的仓）；在复位的检查（desk_not_ready 除外）之外，硬拒绝 submodule、nested_repo，软警示 ignored_files（含名单外的忽略目录）与 other_workspaces；执行时先取得书桌锁，预检通过后归档书桌 Workspace 与已确认的子目录 Workspace 并逐个核对 archivedAt（任一为 null 即中止，用 workspaces.open 恢复已归档的，书桌 state 恢复为归档前的值）→ job：重新执行全部 Git 检查 → 备份忽略散文件（失败即中止，不移除任何仓）→ 写 rescue ref → 逐仓 git worktree remove（不带 --force，不执行 prune；目录缺失、interrupted_add 与其余组合的仓按第 4.1 节处理；改动任何子仓之前中止的，恢复归档前的 state，见第 4.1 节「拆除中止（job）」）→ 清理书桌根目录 → 删除书桌记录；blockedReason 为 check_failed，或归档中止时，message 给出具体原因；〔已实现〕job 开头先收集该书桌的经验，子仓 .workflow 中被忽略的目录移入隔离区（第 8.4 节）；ignoredDirs 中 isMoved 为 true 的目录改名移入隔离区，省略即随子仓删除；movesWorkflow 为 true 表示先收集经验，并把书桌根目录的 .workflow 移入隔离区，省略即留在原处；confirmedMovedDirs 是 confirmedIgnoredDirs 中预检写明 isMoved 的目录，其中执行时会删除而不是移走的（如确认之后关闭了知识引擎），按没有确认处理，返回 needsConfirm ignored_files，省略时不核对
+polydesk.desk.reset	{ workspaceDir, confirmedHeads?: { repo, headSha }[], confirmedTerminalIds?: string[], confirmedServiceNames?: string[], confirmStaleBase?: boolean }	{ ok, jobId?, blockedReason?, message?, activeJobId?, needsConfirm?: NeedsConfirm[], blockedRepos: Array<{ repo, reason: BlockedReason, message }>, heads: Array<{ repo, headSha, unpushed, detachedCommits, unpushedCommits?, upstream? }>（后两项见第 9.3 节）, terminals: Array<{ id, name, cwd }>, services: Array<{ scriptName, workspaceId, directory }> }	同步预检 + job：不带 confirmedHeads 的调用只做预检并返回全部子仓的 heads，不启动 job；执行必须带 confirmedHeads，覆盖全部子仓；硬拒绝 main_desk、desk_not_ready、dirty、operation_in_progress、check_failed、active_agent、not_owner、git_too_old、desk_busy；unpushed（含没有 upstream 与 upstream 已被删除）、detached_commits、terminals、services 须绑定内容确认；job 中 fetch 失败返回 needsConfirm stale_base 与上次成功 fetch 的时间；fetch 之后重新执行全部 Git 硬拦截与软警示检查，HEAD 与 confirmedHeads 不一致返回 head_changed，出现未确认的新内容返回对应的 blockedReason 或 needsConfirm；blockedReason 为 check_failed 时，message 给出具体原因
+polydesk.desk.remove	{ poolId, deskName, confirmedHeads?, confirmedTerminalIds?, confirmedServiceNames?, confirmedIgnoredFiles?: string[], confirmedIgnoredDirs?: string[], confirmedMovedDirs?: string[], confirmedWorkspaceIds?: string[], confirmStaleBase?: boolean }	{ ok, jobId?, blockedReason?, message?, activeJobId?, needsConfirm?: NeedsConfirm[], lastFetchAt?, blockedRepos（元素同 polydesk.desk.reset）, heads, terminals, services（三者的元素同 polydesk.desk.reset）, ignoredFiles: string[], ignoredDirs: Array<{ path, sizeBytes: number | null, isCache, isMoved?: boolean }>, movedRootItems: string[], pendingNote?: string, otherWorkspaces: Array<{ workspaceId, directory }>, archived: Array<{ workspaceId, archivedAt: string | null }> }	同步预检与归档 + job：客户端先执行 polydesk.desk.fetch-all，完成后再调用；不带 confirmedHeads 的调用只做预检，不写 state、不归档；执行必须带 confirmedHeads，覆盖全部工作区完整的子仓（没有时传空数组），服务端先重做预检，HEAD 与 confirmedHeads 不一致返回 head_changed；预检只做本地检查并返回上次成功 fetch 的时间，本插件进程内该书桌没有成功的 fetch 记录或最近一次 fetch 失败时返回 needsConfirm stale_base（不计跳过 fetch 的仓）；在复位的检查（desk_not_ready 除外）之外，硬拒绝 submodule、nested_repo，软警示 ignored_files（含名单外的忽略目录）与 other_workspaces；执行时先取得书桌锁，预检通过后归档书桌 Workspace 与已确认的子目录 Workspace 并逐个核对 archivedAt（任一为 null 即中止，用 workspaces.open 恢复已归档的，书桌 state 恢复为归档前的值）→ job：重新执行全部 Git 检查 → 备份忽略散文件（失败即中止，不移除任何仓）→ 写 rescue ref → 逐仓 git worktree remove（不带 --force，不执行 prune；目录缺失、interrupted_add 与其余组合的仓按第 4.1 节处理；改动任何子仓之前中止的，恢复归档前的 state，见第 4.1 节「拆除中止（job）」）→ 清理书桌根目录 → 删除书桌记录；blockedReason 为 check_failed，或归档中止时，message 给出具体原因；〔已实现〕子仓中被忽略的 .evolve 与 .workflow 目录移入隔离区（见第 9.21 节）；ignoredDirs 中 isMoved 为 true 的目录改名移入隔离区，省略即随子仓删除；movedRootItems 是书桌根目录中会移入隔离区的名称，执行时重新判断；pendingNote 写明该书桌中有没有提到主书桌的待审提案，只是提示；confirmedMovedDirs 是 confirmedIgnoredDirs 中预检写明 isMoved 的目录，其中执行时会删除而不是移走的（如确认之后把它加进了缓存目录名单），按没有确认处理，返回 needsConfirm ignored_files，省略时不核对
 polydesk.rescue.list	{ poolId }	{ blockedReason?, items: Array<{ repo, ref, sha, desk, createdAt, subject }> }	同步：列出由 rescue ref 保管、且未被本地分支、tag 或该仓 defaultRef 包含的提交（可恢复提交）；冗余 rescue ref 自动删除，判断命令见第 4.1 节「冗余 rescue ref 的自动删除」；给出 blockedReason 时没有执行自动删除
 polydesk.rescue.resolve	{ poolId, repo, ref, sha, action: "restore" | "delete", branchName? }	{ ok, blockedReason?, branch? }	同步：由用户选择把可恢复提交恢复为新分支（git branch <branchName> <sha>）或删除该 rescue ref（git update-ref -d --no-deref <ref> <sha>）；ref 不在 refs/polydesk/rescue/ 下、在该仓列不出或与 sha 不符时返回 check_failed，恢复时已有同名本地分支（含名称互为上下级）返回 branch_exists，两种情况都不做任何改动
 polydesk.desk.list-branches	{ workspaceDir }	见第 9.19 节	〔已实现〕同步：列出可检出的已有分支并标记其他书桌占用冲突；打开由 polydesk.desk.open-branch 执行
 polydesk.desk.diff	{ workspaceDir, repoName }	{ statusShort, diffStat, diffText, truncated }	〔延后〕同步：读取指定子组件仓的详细变更
 polydesk.desk.commit-push	{ workspaceDir, repos: string[], message, push: boolean, confirmedUntracked: { repo, paths: string[] }[] }	{ jobId }（JobSnapshot 的 steps 中逐仓给出 committed、pushed 与 error）	〔延后〕job：目标为有改动的仓加当前分支有未推送提交的仓；拒绝 unmerged 条目与进行中操作、detached HEAD、默认主干分支、copyIgnoredFiles 中的路径、不属于 submodule 的新增 gitlink（160000 条目）；未跟踪文件按仓确认；推送写完整 refspec
-polydesk.board.upsert-task	—	—	〔已去掉〕，见第 9.20 节。第一批另新增 polydesk.knowledge.inbox 与 polydesk.knowledge.collect（第 8.5 节）
+polydesk.board.upsert-task	—	—	〔已去掉〕，见第 9.20 节。另新增 polydesk.knowledge.inbox 与 polydesk.knowledge.sync-wiki（第 8.5 节）
 polydesk.board.delete-task	—	—	〔已去掉〕，见第 9.20 节
 polydesk.board.sync-merge-status	待定	待定	〔延后〕逐组件探测分支的合并状态（active / merged / merged_likely / no_commits / remote_deleted_hint / unknown），规则见第 3.2 节；原设计按任务探测，任务功能去掉后，RPC 的名称、输入与输出须重新设计
 polydesk.pool.save-presets	{ poolId, presets }	{ presets }	〔延后〕同步：保存/更新组件预设组
 6. 安全与工程红线（AI 开发时必须遵守）
 严禁 Shell 命令注入：
-所有 git 调用（以及〔已实现〕的 maestro、〔延后〕的 evolve 调用）只能经 server/git/run.ts 这一个子进程出口（maestro 另有自己的子命令白名单：--version、workspace identity init、workspace list、workspace link、search-daemon stop、session list、session open、knowledge review、knowledge stage、kg sync；不执行 knowledge promote，入库只由用户确认后的 Agent 执行；单条命令超时 15 秒；不占用 Git 的名额，另有最多 2 个并发；kg sync 的限时、并发与调用位置不同，见第 9.18 节；只在持有书桌锁的 job、不取书桌锁的收集 job 或不持锁的同步 RPC 中调用（要写 registry 的，先读完再进入队列），不得在持有 Git 名额、主仓锁或 registry 队列时调用；启动前清除 MAESTRO_PROJECT_ROOT 与 MAESTRO_ROOT），使用 node:child_process 的 execFile / spawn（参数数组），禁止拼接命令字符串传给 exec()。
+所有 git 调用（以及〔已实现〕的 evolve 调用）只能经 server/git/run.ts 这一个子进程出口（evolve 另有自己的白名单，只有 kb changes --root <绝对路径> 与 code sync --root <绝对路径>，不执行任何写入提案、审核或入库的命令；kb changes 超时 15 秒，不占用 Git 的名额，另有最多 2 个并发；code sync 的限时、并发与调用位置不同，见第 9.18 节；不得在持有 Git 名额、主仓锁或 registry 队列时调用；启动前清除 GIT_* 变量，code sync 另设 GIT_CEILING_DIRECTORIES 为书桌的上级目录，见第 9.21 节），使用 node:child_process 的 execFile / spawn（参数数组），禁止拼接命令字符串传给 exec()。
 对用户输入的 repoName、branchName、deskPrefix、mainDeskName、cacheDirNames 以及 syncFiles、copyIgnoredFiles 路径（〔延后〕alias）做严格白名单校验（拒绝 ..、绝对路径穿越、以 - 开头的参数注入）；repoName 只在已发现的子仓列表中精确查找，不用用户输入拼接路径。
 deskPrefix、mainDeskName 与 cacheDirNames 的每一项不得含路径分隔符；syncFiles 与 copyIgnoredFiles 只接受相对路径，分别限于书桌根目录与子仓之内。
 syncFiles 的路径不得落在任何子仓目录之内：注册时与每次同步前都检查，并核对父目录的 realpath，父目录经 symlink 指向子仓或书桌之外时同样拒绝。
@@ -415,7 +415,7 @@ fetch 的已知限制：主仓是单分支克隆或浅克隆时，也会拉取�
 复位、拆除与开工前显式检查进行中操作：用 git rev-parse --git-path 定位 rebase-merge、rebase-apply、MERGE_HEAD、CHERRY_PICK_HEAD、REVERT_HEAD、BISECT_LOG、sequencer，任一存在即返回 blockedReason: "operation_in_progress"；插件不替用户执行 --abort 或 --quit。
 复位与拆除前检查 Paseo 中的活动：是否属于该书桌按第 4.1 节模块 B 安全复位的路径规则判定；agents.list 与 workspaces.list 必须带 includeBackground: true（默认不返回后台 Agent 与后台 Workspace）并取完全部分页；有 running 或待审批（pendingPermissions 非空）的 Agent 即拒绝（blockedReason: "active_agent"）；Agent、Workspace、终端或服务任一查询报错同样拒绝（check_failed）；终端与全部匹配 Workspace 中的 running 服务须经用户确认。
 需要用户确认的内容必须绑定当时展示的清单（如 confirmedHeads: { repo, headSha }[]），不得用一个布尔值放行，例外只有两项：stale_base 没有对应清单，用 confirmStaleBase: true 确认；forceOverwriteTemplates 只覆盖书桌根目录的模板，且覆盖前已备份原文件，可以找回；不带 confirmedHeads 的复位与拆除调用只做预检；job 在改动任何仓之前（复位在 fetch 之后，拆除在归档之后）重新执行全部 Git 硬拦截与软警示检查，HEAD 与 confirmedHeads 不一致即返回 blockedReason: "head_changed"，出现未确认的新内容返回对应的 blockedReason 或 needsConfirm。
-被中断的 git worktree add 留下的残留目录只能改名移入隔离区 <rootDir>/.polydesk-quarantine/<desk>-<repo>-<timestamp>/，不得删除；〔已实现〕拆除时移入的 .workflow 命名见第 4.1 节与第 8.4 节；隔离区不自动清理，由用户在总览页查看后手动清理。
+被中断的 git worktree add 留下的残留目录只能改名移入隔离区 <rootDir>/.polydesk-quarantine/<desk>-<repo>-<timestamp>/，不得删除；〔已实现〕拆除与同步 Wiki 时移入的命名见第 9.21 节；隔离区不自动清理，由用户在总览页查看后手动清理。
 严禁对 isMain === true 的主书桌执行 reset 或 remove。主书桌保护、路径白名单、归属标记与上述检查都在服务端 desk-ops 入口执行，UI 隐藏按钮只是体验，不算安全措施。
 严禁通过 fs.rm(..., { recursive: true }) 直接删除包含 Git worktree 的书桌，必须先经 git worktree remove 卸载全部子仓；书桌根目录只删除内容未变（与主书桌当前同名文件内容相同；旧版的任务文件按第 9.20 节判断）的插件生成文件，再用非递归的 fs.rmdir，目录非空则保留。
 版本与权限校验：
@@ -426,7 +426,7 @@ Paseo 0.22.4 不按调用者区分权限（见第 2 节），所有危险操作�
 跨平台兼容与友好锁提示（macOS / Linux / Windows）：
 路径构造统一使用 node:path 绝对路径；
 〔已去掉〕账本与身份牌的写法，见第 9.20 节；
-〔延后〕Windows 上调用 maestro / evolve .cmd shim 时做好跨平台解析（〔已实现〕首批在 Windows 上跳过 Maestro 对接并说明原因）；
+〔延后〕Windows 上调用 evolve .cmd shim 时做好跨平台解析（〔已实现〕目前在 Windows 上跳过 evolve 并说明原因）；
 当 Git 操作遇到 index.lock / EPERM / EBUSY（常见于 IDEA、Java 后端进程或防病毒软件占用文件）时，必须返回清晰人话指引（按原因分别说明：锁文件还在、没有权限、磁盘空间不足；文件被占用时提示先停止运行中的服务或关闭占用的 IDE），而非仅抛原始 stderr；插件不得自动删除 index.lock。
 性能限流、超时与并发安全：
 禁止在打开总览页时对全部书桌自动触发 git fetch（7 仓 × 10 书桌 = 70 个 worktree 会引发进程风暴）；
@@ -494,7 +494,7 @@ Step 2：实现 shared/ 与 server/ + 全量单测
  〔已去掉〕全局账本与身份牌测试，见第 9.20 节；
  〔延后〕主干已合并自动探测测试（含部分合并）：刚创建、尚无提交的分支返回 no_commits；3 个仓中仅 2 个为 merged 时判为部分合入 (2/3)；第 3 个也为 merged 后才判为全部合入；任一仓为 merged_likely、no_commits 或 unknown 时不判为全部合入；
  〔已实现〕分支占用检测测试：work2 检出 feat/a 后，polydesk.desk.list-branches 正确标记 feat/a 的 occupiedByDesk: "work2"；
- 〔已实现〕知识适配器、拆除保管 .workflow 与经验回流的测试见第 8 节。
+ 〔已实现〕知识引擎、拆除时保管知识的测试见第 8 节。
 Step 3：实现 client/（React Native 跨平台 UI）
 实现 client/screens/PolyDeskScreen.tsx（多仓系统注册、修改设置与注销、书桌池总览与健康状态、一键扩容与续做、安全拆除、可恢复提交、隔离区与忽略文件备份列表、job 进度；手机端在此页完成书桌状态查看、新建分支与安全复位；〔延后〕合并探测；〔延后〕预设组管理）。
 实现 client/panels/PolyGitPanel.tsx（顶部当前书桌身份、多仓状态表、新建分支弹窗、安全复位弹窗 + 复位后提示并跳转书桌、由用户新建 Agent 会话；〔已实现〕使用情况与知识链接状态；〔已实现〕打开已有分支弹窗；〔延后〕逐仓 Diff 折叠、逐仓与一键批量 Commit/Push）。
@@ -527,30 +527,30 @@ paseo plugin logs paseo-polydesk
 〔已去掉〕polydesk.board.list-issues，见第 9.20 节
 〔已去掉〕polydesk.board.import-issues，见第 9.20 节
 〔已实现〕8.2 测试
-〔已实现〕知识适配器测试：knowledgeEngine 为 none 时不启动任何 maestro 进程；连续两次 setupDesk，第二次不新增链接、已有的 state.json 与 project.md 不变，且不复制 repository.json 与 config.json；主书桌的链接含 spec、knowhow、domain，没有写权限；知识来源的链接不含 spec、没有写权限，来源目录逐字节不变；maestro 不存在、超时或返回非 0 时书桌仍进入 ready 并有警告；补链接后旧索引被清除，没有新增链接时不清除；
-〔已实现〕拆除保管 .workflow 测试：拆除后 .workflow 完整出现在隔离区的 <desk>-.workflow-<timestamp>/.workflow，在该隔离目录中执行 maestro session list 能列出原有 Session；子仓 .workflow 被整个忽略，或只忽略了 sessions/ 时，被忽略的目录同样移入隔离区的对应位置并能列出原有 Session，被 Git 跟踪的文件不动，改名失败时不移除该仓且 state 保持 removing；书桌目录已删除，同一编号可以重新建桌；改名失败时保留原目录并列出；
+〔已实现〕知识引擎测试：knowledgeEngine 为 none 或 maestro 时不启动任何 evolve 进程，也不复制 Wiki；连续两次建桌，第二次不改动已有的 wiki/；书桌中的 wiki/ 是真实目录，内容与主书桌逐字节相同；改动过的副本先移入隔离区再换上新的；evolve 不存在、超时或返回非 0，或主书桌的 wiki/ 不能使用时，书桌仍进入 ready 并写明原因；
+〔已实现〕拆除保管知识测试：拆除后 .evolve、.workflow 与改动过的 wiki/ 完整出现在隔离区的 <desk>-knowledge-<timestamp>/ 中，没有改动过的 wiki/ 与 .codegraph 直接删除；子仓中被忽略的 .evolve 与 .workflow 目录同样移入隔离区的对应位置，被 Git 跟踪的文件不动，改名失败时不移除该仓且 state 保持 removing；书桌目录已删除，同一编号可以重新建桌；改名失败时保留原目录并列出；
 〔已去掉〕issue 导入测试，见第 9.20 节；
 〔已实现〕8.3 端到端验收
-〔已实现〕知识共享：在 work1 新增一条经验后，work2 的 maestro search 立即能搜到；work2 用 --repo main 写回被拒绝；拆除 work3 后用同一编号重新建桌成功；
-〔已实现〕8.4 经验回流（决策 43、47、49、50；没有注明「源码」「判断」的行为，都在 Maestro 0.5.91 与 Paseo 0.22.4 上实测，2026-12-25）
-〔已实现〕流程：需求中 Agent 用 maestro knowledge stage 把经验暂存在本书桌 → 复位或拆除时插件自动收集到主书桌的待审区，也可手动收集 → 界面显示待审条数 → 用户点「审核知识」，由主书桌的 Agent 与知识库对比，列出新增、重复、冲突和建议 → 用户确认后由该 Agent 逐条入库，之后所有书桌都能搜到。插件只负责收集、计数与交接指令，不判断内容，也不入库。knowledgeEngine 不是 "maestro"、找不到 maestro，或主书桌没有 .workflow/ 时不可用，说明原因。
-〔已实现〕收集来源：来源是直接含有 .workflow 目录（不是 symlink）的目录，命令在该目录中执行；没有 .workflow 的目录直接跳过，不启动进程。自动收集只读本次复位或拆除的书桌，即书桌根目录与每个子仓。手动收集读全部分身书桌（同样含子仓）、主书桌及其子仓、隔离区中含 .workflow 的残留目录，以及 knowledgeSources 的各目录（最后一项见决策 50）。
-〔已实现〕读取：用 session list --json 列出 Session，再对每个 Session 执行 knowledge review <session> --json（不带 --refresh），不会写来源目录，任务没有结束时也能读到已暂存的经验。为减少命令数，只读取 sessions/<id>/ 或 sessions/<id>/runs/*/ 下有 knowledge-delta.json 的 Session；有 Session 而一个都找不到时改为逐个读取，以免 Maestro 改变目录结构后不报错地漏收（判断）。session list 会不报错地略过损坏或旧版的 Session，所以磁盘上有该文件而列表中没有的，也直接执行 knowledge review，读不出就算该来源读取失败；待审 Session 出现这种情况时，待审区算读取失败，不得显示为 0 条。除 rejected 外都收，包括已在书桌内入库的（promoted）：它们只进入了本书桌的知识库，旧目录的手动候选 281 条中有 179 条属于这种情况。rejected 表示已在书桌内按重复或冲突处理过，视为已有结论，不收集也不提示，属已知限制。两个例外：主书桌根目录只收 pending，并跳过待审 Session（其子仓照一般来源处理）；knowledgeSources 只收手动暂存（source_kind 为 manual）的 pending。命令失败、超时或输出不能解析时按读取失败处理，不得当作没有经验。
-〔已实现〕待审区：主书桌中两个 ID 固定的 Maestro Session。每次收集在创建或写入待审 Session 之前，先在主书桌执行一次 workspace identity init（可重复执行）：缺少仓库标识时，暂存会丢掉经验的类型。Session 用 session open "<固定说明>" --id <id> --participant polydesk 创建（不带执行者会报错），参数相同时可重复执行。polydesk-inbox 放手动暂存的；polydesk-inbox-auto 放任务结束时自动暂存的决定与约束（source_kind 不是 manual），界面单独折叠，默认不整理。已结束的 Session 不能再暂存，此时改用加 -2、-3 等后缀的新 Session，读取时合并同类的全部。插件不结束待审 Session；代价是主书桌一直有未结束的 Session：在主书桌执行 /maestro -c 时需要选择，不带 --session 的暂存会报错并列出全部 Session；各书桌用自己的 .workflow，不受影响。
-〔已实现〕去重与证据：键为目标、标题、分类、类型与正文的 sha256，与来自哪张书桌无关（候选 ID 含仓库 ID，不能用来跨书桌去重）。正文原样写入 <主书桌>/.workflow/polydesk-inbox/<键>.md，内容固定为正文原文，先写临时文件再改名；它同时作为 --content-file 与 --evidence（<相对路径>:1）。原因：证据必须是主书桌内真实存在的文件；证据改变后不能入库；同一内容换证据再暂存会报错。来源（书桌、子仓、Session、候选 ID、原状态与原 action）写进旁注 <键>.json，多个来源合并。重新暂存一律用 propose，分类、类型与关键词照原样带上，其余元数据不带。收集前先读一次待审区（任一待审 Session 读取失败时这次不收集，以免重复），以候选引用的证据路径判断键是否已有：自动暂存的两类都看；手动暂存的看手动一类，以及自动一类中已入库或在 dismissed.txt 中的，自动一类中还在待审的不算已有；已有的不再暂存，只核对证据文件（缺失或与正文不同时按正文重写，恢复后即可入库）并补旁注。证据文件已写而没有对应候选的，视为没有收集。所以重复收集，或多张书桌有同一条经验，都不增加条目；已入库与「不要」的也不会重新出现。
-〔已实现〕「不要」与待审条数：用户说不要的，由 Agent 把候选 ID 逐行追加到 <主书桌>/.workflow/polydesk-inbox/dismissed.txt，插件据此从条数中扣除，整理指令也要求跳过；Maestro 只在按重复或冲突处理（--as duplicate、--as conflict，目标须在匹配结果中）时把候选变为 rejected，没有直接拒绝的命令，所以「不要」的原候选保留为 pending。待审条数为 status 是 pending 且不在 dismissed.txt 中的候选数，手动与自动分开计，手动一类中已有的键不再计入自动。只显示条数，不主动提醒。
-〔已实现〕收集的执行：同一系统的收集在 inbox:<poolId> 队列中串行，队列内不取书桌锁。复位与拆除的 job（含继续拆除）在开头、fetch 与复查之前收集，因为复位会切换子仓，拆除会删除子仓目录；之后照常执行全部检查，收集不改变也不跳过任何安全检查。自动收集最多 60 秒（含排队），手动收集是独立的 job，不取书桌锁，最多 10 分钟；到时停止，剩余的可再次收集。自动收集的结果写成不带 repo 的 step：done 写明收集条数与待审条数，失败或没有收完为 skipped 并写明原因，不得为 failed，也不影响复位与拆除的结果；手动收集每个来源一条 step，读取失败的为 failed，其余来源照常收集。书桌中直接写入、没有经过暂存的条目不在候选中，不会收集；step 中另写明其近似条数（knowhow/ 第一层的 .md 文件数加 specs/*.md 中 <spec-entry 的个数，减去已入库的候选数，大于 0 才显示；主书桌根目录不计算，它的条目本来就在主书桌）。手动收集的 step 名称须能区分来源，隔离区与知识来源分别写为「隔离区 <目录名>」「知识来源 <名称>」，以免与同名书桌合并成一条。
-〔已实现〕失败与重试：单个 Session 读取失败或单条暂存失败时警告并继续其余；来源目录从不修改，随时可以重新收集。拆除时先收集、后移动：书桌的 .workflow 按第 4.1 节移入隔离区；子仓中被忽略的 .workflow 会随 git worktree remove 一起删除，所以在移除该仓之前，把忽略目录清单中等于 .workflow 或在它之下的目录（如只忽略了 .workflow/sessions/；名称在 cacheDirNames 中的缓存除外）逐个改名移入 <rootDir>/.polydesk-quarantine/<desk>-<repo>-.workflow-<timestamp>/ 的对应位置，保留 .workflow 一层（仍须经 confirmedIgnoredDirs 勾选，界面写明移入隔离区而不是删除；其中的散文件按第 4.1 节备份），改名起视为已开始改动，改名失败则不移除该仓，step 为 failed，可以继续拆除；是 symlink 时不移动。只在 knowledgeEngine 为 "maestro" 时这样做，改名之前同样先停止该目录的搜索进程（失败只警告）。被 Git 跟踪的部分随仓库保留，不移动。没有收完的，之后可用手动收集从隔离区补收。
-〔已实现〕「审核知识」：书桌池页与书桌面板都显示待审条数与「审核知识」，书桌池页另有「收集知识」。对话框显示指令全文与「包含自动暂存的 N 条」选项（默认不选）。能从现有 Agent 得到最近使用的 provider 与 model 时，显示它们并提供「新建 Agent 并开始」：客户端用 workspaces.ref(<主书桌 Workspace>).agents.create（config.provider 为 "<provider>/<model>"）创建并带上指令，再用 navigation.openAgent 跳转；权限模式用默认值，不沿用其他 Agent 的（判断）。得不到或创建失败时，用「复制指令」与「打开主工作区」。创建 Agent 只由用户点击触发，且在客户端执行，不在 job 中。
-〔已实现〕整理指令必须写明：在主书桌执行；用 knowledge review <待审 Session> --refresh --json 读取候选，跳过已入库的与 dismissed.txt 中的，自动一类中证据路径与手动一类相同的也跳过，超过 30 条时分批；用 maestro search 与知识库对比，并在候选之间互相对比（Maestro 只与已入库的比）；先列出清单（新增、重复、冲突，每条附来源书桌、是否已在书桌内入库与建议），用户确认之前不入库；确认后逐条执行，每条之前重新 --refresh，再按用户的决定只用三种做法：不要的（含重复）把候选 ID 写进 dismissed.txt；入库的用 promote <待审 Session> --candidate <ID>，Maestro 要求先处理匹配时，改用 promote --resolve <ID>，与匹配到的知识并存的带 --as related --target <知识 ID>，没有匹配的带 --as unique；替换旧条目的，旧条目在匹配结果中时用 --as supersede --target <旧 ID>，不在时先用 --as unique 入库，再用 maestro spec supersede 或 maestro knowhow supersede <旧 ID> --by <新 ID> 标记。目标不在 --refresh 的匹配结果中时，--target 会被拒绝，候选仍为 pending；新规范（spec）与现有规范标题相同而正文不同时不能并存，只能选「不要」或「替换」，要在清单中说明。不使用 --all（近似重复常只标为 related，会被放行）、--as duplicate 与 --as conflict（两者都会把候选变为 rejected 而不入库，后者还把旧条目标为有争议）；每条处理后重新读回，用户同意入库或替换的，status 必须是 promoted，否则报告；替换后，knowhow 的旧条目仍能搜到，spec 的不再单独出现，但搜索可能列出它所在的规范文件，要告诉用户；不结束待审 Session；最后用 maestro search 核对并报告结果。
-〔已实现〕第一批不处理：术语表（domain），knowledge stage 只支持 spec 与 knowhow，各书桌经链接能搜到主书桌与知识来源的术语表，新术语由用户在主书桌写入；直接写入书桌的条目，只提示条数；书桌中已入库的经验再入主书桌后，在该书桌会搜到两份。
-〔已实现〕8.5 经验回流的 RPC（接第 5 节的表）
-polydesk.knowledge.inbox	{ poolId, includeAuto?: boolean }	{ pending?: number, autoPending?: number, instruction?: string, mainWorkspaceId?, blockedReason?, detail?, warnings: string[] }	〔已实现〕同步：读取主书桌的待审条数，并返回整理指令（includeAuto 为 true 时包含自动暂存的）；只读，待审 Session 不存在时条数为 0，不创建；读取失败或不可用时省略条数与指令，detail 说明原因；要启动进程，所以不并入 polydesk.pool.list
-polydesk.knowledge.collect	{ poolId }	{ jobId?, blockedReason?, detail?, warnings: string[] }	〔已实现〕job（kind 为 "collect"）：手动收集；同一系统已有运行中的手动收集时返回其 jobId；归属标记不符等写操作的限制同其他 RPC
-〔已实现〕8.6 经验回流的测试
-〔已实现〕经验回流测试：书桌根目录、子仓与隔离区中的 pending 与 promoted 候选都进入待审区，rejected 不进入，自动暂存的进入 polydesk-inbox-auto；收集前后来源目录逐字节不变；重复收集与两张书桌有同一条经验时条目不增加，旁注中有两个来源；已入库与写进 dismissed.txt 的不计入条数，也不会重新出现；待审 Session 结束后改用新后缀，条数合并计算；同一内容先自动、后手动暂存时出现在手动一类；证据文件已在而上次暂存失败的，再次收集能补上；命令输出不能解析时算读取失败，不当作 0 条；来源中有读不出的 Session 时不得报告全部收完，待审 Session 损坏时不返回条数；证据文件被改动或删除后，再次收集能恢复；整理指令写明第 8.4 节的全部要求；复位与拆除在 fetch、复查之前收集，maestro 不存在、超时或返回非 0 时复位与拆除仍成功，step 为 skipped；自动收集到时停止，再手动收集能补齐，含已拆除书桌的隔离区；knowledgeEngine 为 none 时不启动任何 maestro 进程；插件执行的命令中没有 promote；
-〔已实现〕8.7 经验回流的端到端验收
-〔已实现〕经验回流：在 work2 的根目录与一个子仓各暂存一条经验，复位 work2 后界面显示 2 条待审；手动再收集仍为 2 条；按整理指令把其中一条入库、另一条写进 dismissed.txt 后条数为 0，work3 的 maestro search 能搜到入库的那条；在 work3 暂存一条后拆除，条数为 1，.workflow 在隔离区中，再次手动收集条数不变；点「新建 Agent 并开始」后跳到主书桌的新 Agent，指令完整（1280×800 与 390×844 各一次）；
+〔已实现〕知识共享：在 work1 批准一条知识并同步 Wiki 后，work2 的 evolve search 能搜到；拆除 work3 后用同一编号重新建桌成功；
+〔已实现〕8.4 经验回到主书桌（决策 59，取代决策 43、47、49、50；在 evolve 0.14.1 上实测，2026-12-31）
+〔已实现〕流程：没有确认的经验由 Agent 写成 episodic，留在本书桌 → 用户确认要长期保留的，由 Agent 用 evolve kb add --root <主书桌> 直接提交到主书桌，成为待审提案 → 界面显示待审条数与审核命令 → 用户用 evolve 的界面批准，写入主书桌的 wiki/ → 点「同步 Wiki」或等书桌下次切换代码，全部书桌就能搜到。插件只显示条数与复制 wiki/，不提交、不搬运、不审核，也不入库，见第 9.21 节。
+〔已去掉〕收集来源，见第 9.21 节。
+〔已去掉〕读取 Maestro 的 Session 与候选，见第 9.21 节。
+〔已去掉〕待审区：两个固定的 Maestro Session，见第 9.21 节。
+〔已去掉〕去重与证据，见第 9.21 节。
+〔已去掉〕「不要」与 dismissed.txt，见第 9.21 节。
+〔已去掉〕收集的执行，见第 9.21 节。
+〔已去掉〕收集的失败与重试，见第 9.21 节。
+〔已去掉〕「审核知识」对话框与新建整理 Agent，见第 9.21 节。
+〔已去掉〕整理指令，见第 9.21 节。
+〔已去掉〕第一批不处理的内容，见第 9.21 节。
+〔已实现〕8.5 知识的 RPC（接第 5 节的表）
+polydesk.knowledge.inbox	{ poolId }	{ pending?: number, strays?: Array<{ place, pending }>, outdated?: string[], command?: string, blockedReason?, detail?, warnings: string[] }	〔已实现〕同步，只读：pending 是主书桌中待审提案的条数，没有提案库时为 0，读取失败时省略并由 detail 说明，不返回 0；strays 是没有提到主书桌的，place 如 work2 或 work2/frontend；outdated 是 wiki/ 与主书桌不同的书桌，主书桌的 wiki/ 不能同步时为空，原因写在 warnings 中；command 是打开审核界面的命令；要启动进程，所以不并入 polydesk.pool.list
+polydesk.knowledge.sync-wiki	{ poolId }	{ synced: string[], blockedReason?, detail?, warnings: string[] }	〔已实现〕同步：逐张取得书桌锁后复制，正在操作的略过并在 warnings 中写明；synced 只列这次更新了的；归属标记不符等写操作的限制同其他 RPC。〔已去掉〕polydesk.knowledge.collect
+〔已实现〕8.6 知识的测试
+〔已实现〕知识回到主书桌的测试：主书桌、书桌根目录与子仓中的待审提案分别计数，已写入的不计；没有提案库的目录不启动进程，也不替它建立；命令失败、超时或输出不能解析时算读取失败，不当作 0 条；主书桌的 Wiki 改变后书桌列为不是最新，同步之后不再列出；正在操作的书桌略过并写明；书桌中改动过的 wiki/ 移入隔离区；evolve 不存在、超时或返回非 0 时复位与拆除仍成功；knowledgeEngine 不是 evolve 时不启动任何 evolve 进程；插件执行的命令中没有 add、update 与 apply；
+〔已实现〕8.7 知识的端到端验收
+〔已实现〕经验回到主书桌：在 work2 中用 --root 提交一条提案，界面显示 1 条待审；在主书桌批准后条数为 0，work3 显示 Wiki 不是最新，同步之后 work3 的 evolve search 能搜到；在 work3 中提交时没有写 --root 的，界面写明它在 work3 中，拆除 work3 时再次提示，拆除后 .evolve 在隔离区中；
 9. v1.3.0 的补充
 9.1 界面用词对照（2026-12-26 起，依据 Paseo 自带的中文界面）：本文正文与代码注释沿用旧名，与代码中的 desk、pool、trunk 等名称对应；界面、报错、OVERVIEW.md 与 doc/sop.md 一律用新名，新增文案也用新名。本文用「」引用的界面文字已改为新名。PolyDesk 这个名称、work1 这类目录名与已有的文件名不变。
 
@@ -570,7 +570,7 @@ polydesk.knowledge.collect	{ poolId }	{ jobId?, blockedReason?, detail?, warning
 | 认领、开工、新建分支（指这个操作时） | 新建分支 |
 | 任务账本、遗留 TODO、标 Done 并复位 | 〔已去掉〕，见第 9.20 节 |
 | 全局 Fetch | 获取远端更新 |
-| 经验，收集、整理经验 | 知识，收集、审核知识 |
+| 经验，收集、整理经验 | 知识，审核知识 |
 | 根目录模板、本地忽略配置、归属标记 | 根目录文件、本地配置文件、归属文件 |
 | 重新发现子仓、强制同步模板 | 重新扫描仓库、用主工作区的文件覆盖 |
 | 隔离区、忽略文件备份、可恢复提交 | 待清理目录、文件备份、可恢复的提交 |
@@ -607,12 +607,12 @@ heads 的元素新增 unpushedCommits?（含义同 polydesk.desk.status）与 up
 提示：对话框在提交途中关闭、之后没有完成的，在页面顶部（进度卡片的位置）出现红色提示，从工作区面板打开的显示在面板最上面；每次提交占一条，不自动消失，也不自动弹出对话框。成功的与返回 jobId 的没有提示，收尾与没有关闭时相同；打开对话框时的自动检查与只读取内容的请求不算提交。没有完成之后不到 1 秒就关闭的，照途中关闭处理：手机上点遮罩或下拉时面板先收起，之后才算关闭，用户没有看到原因；
 文字：「<操作名称>没有完成：<原因>」是插件返回了原因，或请求没有送到插件；「没有收到结果」是断线、超时、插件在执行途中停止或返回的内容读不懂，可能已经执行；「还需要处理」是还要用户决定或查看的：选择基准分支、内容已变化要重新确认、可以手动接管、已保存但有提醒。操作名称与界面上的相同，对象写在括号里；逐仓的原因每仓一行，读屏念出全部文字，只念一次；
 按钮：填写或选择过内容的是「继续填写」，其余是「重新打开」，都回到原来的对话框，内容、勾选与原因都在，可以接着提交。例外：补全与重新创建的清单按当前情况重新列出；「关闭」不再保留这些内容。项目或工作区在途中已不在的，提示与内容仍保留；
-没有对话框的操作：「获取远端更新」「收集知识」与可恢复的提交的「恢复为分支」「删除」，途中收起或取消之后没有完成的，同样在页面顶部提示。后两项可以回到原来的位置，分支名还在；
-整个页面都已离开时，改用 Paseo 的 toast 写出原因，填写的内容不再保留。「审核知识」一直用 toast；
+没有对话框的操作：「获取远端更新」「同步 Wiki」与可恢复的提交的「恢复为分支」「删除」，途中收起或取消之后没有完成的，同样在页面顶部提示。后两项可以回到原来的位置，分支名还在；
+整个页面都已离开时，改用 Paseo 的 toast 写出原因，填写的内容不再保留。
 焦点：提交途中关闭时就回到打开对话框的按钮，从提示中重新打开后再关闭也回到这个按钮，它已不在时按第 9.5 节处理。
 
 9.8 进度的标题与明细（只涉及显示，拦截、确认与执行规则不变）
-标题：写明完成数、总数与失败数（「新建工作区：31 / 60 完成，1 个失败」），有跳过的再写「2 个已跳过」，没有失败与跳过的不写。只有一个工作区的操作写明工作区，按仓库计数（「重置 work4：1 / 3 个仓库完成」）；没有仓库失败而操作仍没有完成的，在数量之前写「未完成」。总数从 job 的步骤得到，只是说明的（step 的 isNote）不计入：例如收集知识的汇总，写在主工作区上；
+标题：写明完成数、总数与失败数（「新建工作区：31 / 60 完成，1 个失败」），有跳过的再写「2 个已跳过」，没有失败与跳过的不写。只有一个工作区的操作写明工作区，按仓库计数（「重置 work4：1 / 3 个仓库完成」）；没有仓库失败而操作仍没有完成的，在数量之前写「未完成」。总数从 job 的步骤得到，只是说明的（step 的 isNote）不计入；
 明细：按结果分行，顺序是失败、已跳过、需留意、进行中、结果未知、完成、等待，没有的不显示。同一种结果的工作区合成一行，连续三个以上的编号写成范围（「work2～work16、work18」）；只有一个工作区的逐仓写。失败用红底、已跳过与需留意用橙底，都写出原因；进行中写出还没有完成的仓库。「需留意」是已经完成、但有内容没有处理的，例如根目录文件与主工作区不同而没有覆盖，计入完成数；
 说明：文字相同的合成一条，注明是哪些工作区。只有「已创建」「已更新」这类与结果相同的不显示，其余的一条都不省略；
 收起：页面顶部的每一张在任何状态都有「收起」「展开」，收起后只剩标题。进行中的收起之后仍会收尾，之后失败时标题、图标与失败数照样变化，也照样念，不自动展开。全部成功的自动收起，一次新建多个的写出编号范围。结束之后添加到 Paseo 失败的不自动收起，用户自己收起的在标题之后写明。对话框、详情与工作区面板中的进度排列相同，没有「收起」；
@@ -626,7 +626,7 @@ heads 的元素新增 unpushedCommits?（含义同 polydesk.desk.status）与 up
 分支名：填写时就检查，规则与 polydesk.desk.start-task、polydesk.rescue.resolve 的检查相同，两者仍会再查；界面不得拒绝它们接受的名称。不合法时在输入框下面用红字写出是哪里不合法（「分支名不能包含空格」），代替原来的说明，对话框的底栏写同一句，提交按钮不可用，改对后立即消失。只是还没有写完的（「feat/」）不出现红字，只写在底栏。前后的空格自动去掉，不算不合法。「恢复为分支」的「新分支名」相同，它没有底栏，都写在输入框下面。读屏在停止输入之后念一次，原因不变时不再念。
 
 9.10 看得清、听得到（只涉及显示，拦截、确认与执行规则不变）
-提示：「收集知识」没有开始的原因在按钮下面单独占一行，按窗口宽度换行，没有空格的长路径也换行，按钮不移动；再次点击后消失。已经离开的仍按第 9.7 节在页面顶部提示，同一次不重复显示；
+提示：「同步 Wiki」没有完成的原因在按钮下面单独占一行，按窗口宽度换行，没有空格的长路径也换行，按钮不移动；再次点击后消失。已经离开的仍按第 9.7 节在页面顶部提示，同一次不重复显示；
 执行中的按钮：不再整个变淡，改为淡色底、正文颜色的字与转圈，没有边框与阴影；不可用的仍是变淡，没有转圈。执行中的文字与转圈，在 Paseo 自带的各种主题、各层底色上，对比度都不低于 4.5:1，只有图标的按钮不低于 3:1。文字不用蓝字与红字，它们在部分深色主题的卡片上达不到；
 读屏能知道按钮正在执行（Web 端用 aria-busy），结束后去掉这个属性；
 输入框：读屏移到输入框时，先念名称，再念下面的说明。填错的标为出错（aria-invalid），并念出原因，原因写在输入框下面、对话框底栏或提交后的红色提示中都一样，改过之后不再标。只在能确定是哪一项时才标：分支名不合法或已有同名分支、编号填错、项目设置中原因以那一项的名称开头的。「主工作区不存在」可能是根目录填错，也可能是目录名填错，工作区忙与检查失败改了输入框也没有用，都不标；还没有填写的编号不算填错。占位的示例文字不算说明；
@@ -666,12 +666,12 @@ heads 的元素新增 unpushedCommits?（含义同 polydesk.desk.status）与 up
 限制：不执行 fetch，以上次获取的远端更新为准。
 
 9.18 自动更新代码索引
-条件：书桌池的知识引擎为 Maestro，且书桌根目录有 .workflow 目录。新建与补全（只对补上了子仓或新链接了知识的书桌）、新建分支、打开已有分支、重置成功后，在后台执行 maestro kg sync。是否执行以排队时的项目设置为准，操作期间改过知识引擎或移除项目的，按改后的处理；
-执行：kind 为 "index" 的 job，不占书桌锁，期间可以新建分支、重置与拆除。全部书桌池同时只执行 1 个，同一书桌在排队时再次请求不重复排队，正在执行时再排一次。单次限时 10 分钟，不占用其他 maestro 命令的名额。实测每次约 30～40 秒（没有改动时约 40 秒），内存最多约 900 MB；
-目录：以书桌根目录为项目根目录执行，外层是 Git 仓库时也不会写到外层；
-收尾：失败或被终止时，只删除本次留下、且其中的进程已经不在的锁文件。执行前没有 .maestroignore 的，删除 Maestro 新生成的默认文件，内容不同时保留并说明，否则拆除后同一编号不能再用；
-切换代码：新建分支、打开已有分支与重置在逐仓切换之前，先停止该书桌的索引并等它结束，步骤写明「工作区要切换代码，已停止，切换后重新建立」；切换成功或失败之后都重新排队，没有要切换的仓时不影响索引。拆除：先停止该书桌的索引并等它结束，再开始拆除，索引的步骤写明「工作区正在删除，已停止」。自己执行 maestro kg sync 留下的默认 .maestroignore 一并删除，内容不同的保留并列出。注销书桌池、改为不使用 Maestro、插件停用或重新加载时同样停止，不会自动继续；
-失败：期间有文件被删除或改名而失败的，自动重试一次。只写在自己的 job 中，不影响发起它的操作。polydesk.pool.list 的书桌池新增可选的 failedIndexJobId，页面重新打开后仍能看到；用户关闭进度卡时调用 polydesk.job.dismiss（输入 { jobIds }，输出 {}，只改内存中的记录），之后不再返回，刷新页面也不再出现。没有 maestro 时，新建书桌的知识链接已经写明原因，不再执行索引。
+条件：书桌池的知识引擎为 evolve。新建与补全（只对补上了子仓或新复制了 Wiki 的书桌）、新建分支、打开已有分支、重置之后，在后台执行 evolve code sync --root <书桌>。是否执行以排队时的项目设置为准，操作期间改过知识引擎或移除项目的，按改后的处理。检索时 evolve 自己也会更新，但索引超过 100 MB 或 5000 个文件之后不再自动更新（源码），所以代码改变之后都更新一次；
+执行：kind 为 "index" 的 job，不占书桌锁，期间可以新建分支、重置与拆除。全部书桌池同时只执行 1 个，同一书桌在排队时再次请求不重复排队，正在执行时再排一次。单次限时 10 分钟，不占用其他 evolve 命令的名额。1160 个文件的项目首次约 20 秒，没有改动时约 1 秒；
+目录：以书桌根目录为项目根目录执行，并设 GIT_CEILING_DIRECTORIES 为它的上级目录：外面还有 Git 仓库时，evolve 会改按外层仓库列文件，一个子仓的代码都收不到；
+收尾：被终止或失败的索引下次执行时由 evolve 自己恢复，插件不清理锁文件；
+切换代码：新建分支、打开已有分支与重置在逐仓切换之前，先停止该书桌的索引并等它结束，步骤写明「工作区要切换代码，已停止，切换后重新建立」；切换成功或失败之后都重新排队，没有要切换的仓时不影响索引。拆除：先停止该书桌的索引并等它结束，再开始拆除，索引的步骤写明「工作区正在删除，已停止」。注销书桌池、改为不使用知识引擎、插件停用或重新加载时同样停止，不会自动继续；
+失败：不自动重试。只写在自己的 job 中，不影响发起它的操作。polydesk.pool.list 的书桌池新增可选的 failedIndexJobId，页面重新打开后仍能看到；用户关闭进度卡时调用 polydesk.job.dismiss（输入 { jobIds }，输出 {}，只改内存中的记录），之后不再返回，刷新页面也不再出现。
 
 9.19 打开已有分支
 RPC：polydesk.desk.list-branches 输入 { workspaceDir }，输出 { blockedReason?, lastFetchAt?, repos: Array<{ repo, checkMessage?, remote?, branches: Array<{ name, committedAt, occupiedByDesk?, occupiedPath? }> }> }，同步，不执行 fetch。polydesk.desk.open-branch 输入 { workspaceDir, branchName, purpose: "develop" | "view", expectedRepos?, confirmStaleBase? }，省略 expectedRepos 时只做预检并返回逐仓的处理方式，带上时执行同步预检 + job；
@@ -690,7 +690,21 @@ RPC：polydesk.desk.list-branches 输入 { workspaceDir }，输出 { blockedReas
 旧文件的清理：插件启动时处理每个池中 state 不是 removing 的书桌，先核对归属标记（同其他写操作）。POLYDESK_BOARD.md 与 .polydesk-slot.json 是普通文件、内容哈希与文件内写明的一致、且属于本池的，删除；其余一律不动。同名的 .polydesk.tmp 只在是普通文件时删除。书桌目录必须是真实目录，主书桌可以是 symlink。一处失败不影响其他文件与书桌，写入日志，下次启动再试。拆除书桌时按同一规则清理；
 旧文件的列出：polydesk.pool.list 每个书桌池的 keptTaskFiles 是会一直保留的文件的绝对路径，没有时省略，取代原来的 editedCopies：手改过的、不属于本池的、不是普通文件的，以及另存的 POLYDESK_BOARD.edited-<时间>.md 与 .polydesk-slot.edited-<时间>.json。没有改过、只是还没有清理的不列，否则启动时会闪一下；读不到时写日志并当作没有。界面写「旧版的任务文件没有自动删除」，说明原因并逐个列出路径，用户删除后不再提示；
 根目录文件：syncFiles 仍不接受 POLYDESK_BOARD.md 与 .polydesk-slot.json，说明改为「该文件名属于旧版 PolyDesk 的任务文件，不能填写在此处」；
-Agent 规则：只在表单中的知识引擎为 Maestro 时显示，由用户加入主书桌的 AGENTS.md，并把该文件保留在 syncFiles 中。原文为「值得复用的知识用 `maestro knowledge stage` 暂存在当前工作区，不要用 `maestro knowhow add` 或 `maestro spec add` 直接写入，也不要自行写到主工作区；每条都用 `--evidence` 写明依据（如 `文件:行号`），不写会报错；在主工作区暂存时，还要用 `--session` 写明自己的 Session。暂存的知识在重置或删除工作区时由 PolyDesk 收集。」以前加过读取 .polydesk-slot.json 那一行的，提示用户删掉；
+Agent 规则：只在表单中的知识引擎为 evolve 时显示，由用户加入主书桌的 AGENTS.md，并把该文件保留在 syncFiles 中。现在的原文在 client/logic/knowledge.ts 的 agentRules，要点见第 9.21 节。以前加过读取 .polydesk-slot.json 那一行的，提示用户删掉；
 重复请求的判断：判断是否为同一操作时，复位不再比较参数，新建分支只比较分支名与仓库（不计顺序），打开已有分支比较分支名、用途与仓库；
 没有改动的内容：复位与拆除的检查、顺序与其余确认项，rescue ref、书桌锁与最后一次检查；RPC 名 polydesk.desk.start-task、job 的 kind "start-task"，以及书桌记录中的 startTask 与 viewing。这些是内部名称，startTask 已写进用户的数据文件，所以不改名；
 测试：旧 tasks 在修改设置、新建分支、打开已有分支、复位与拆除之后逐字段不变；没有改过的旧文件被清理，手改过的、不属于本池的、不是普通文件的与另存的副本保留并列出；上述操作之后不再生成任务文件。
+
+9.21 从 Maestro 改为 evolve（2026-12-31，v2.0.0）
+原因：用户改用 self-evolving-workflow，并决定彻底去掉 Maestro。两者都留着，每处检查都要写两份，而同一个项目只会用其中一个；
+去掉的内容：MaestroAdapter（仓库标识、链接、知识来源、停止搜索进程）、收集经验的全部流程（待审 Session、去重、旁注、dismissed.txt、整理指令与新建整理 Agent）、polydesk.knowledge.collect、job 的 kind "collect"，以及 maestro 命令白名单。对应的测试一并删除；
+旧数据：registry.json 中 knowledgeEngine 为 "maestro" 的照常读取，等同于没有启用，不自动改写；knowledgeSources 作为未知字段原样读写，这个键不得重新使用；schemaVersion 仍为 1。项目设置不能再选 Maestro，也不会把没有选过的旧值改成 none。.workflow 除拆除时移入隔离区外都不改动。界面在项目上写「已不再支持 Maestro，知识功能已停用」，项目设置中列出改用 evolve 的步骤；导入由用户自己执行 evolve kb import，因为没有审核的不会一起导入，插件不能替用户决定；
+复制 wiki/：evolve 不接受 symlink（检索不报错地返回空），所以复制真实文件。先完整复制到书桌的 .evolve/ 中，再改名换上，中途失败时原来的不变；内容相同时不改动。复制之后把内容的指纹记在 <书桌>/.evolve/polydesk-wiki.sha256，下次换掉之前与它比较，不同的说明副本被改动过，移入隔离区 <rootDir>/.polydesk-quarantine/<desk>-wiki-<timestamp>/，不删除。主书桌没有 wiki/ 时只说明；主书桌的 wiki/ 是 symlink、Git 仓库或其中有 symlink 与特殊文件时不同步；书桌的 wiki/ 是 symlink、文件或 Git 仓库时不改动它。不执行 kb build：evolve 检索时按内容自己重建；
+时机：建桌、补全、新建分支、打开已有分支与重置时自动复制，另有「同步 Wiki」同步全部书桌。都持有该书桌的锁，失败只写说明；
+待审提案：用 evolve kb changes --root <目录> 读取，状态不是 applied 的都算待审。先确认目录与 .evolve/closeout.db 存在：evolve 对不存在的目录也输出空清单，会被误认为没有提案。除主书桌外，还检查各书桌根目录与全部子仓：提交时没有写 --root 的留在那里，主书桌看不到；
+不搬运提案：evolve 可以从任何目录直接提交到主书桌，搬运要另做去重、改写证据与防止重复，还会改变提案的来源。代价是 Agent 必须写明 --root，写漏的由界面指出；
+不能拒绝：evolve 没有拒绝提案的命令，不打算采用的一直是 pending，界面写明这一点。所以 Agent 规则要求没有确认的经验写成 episodic，用户确认之后才提交 constraint 或 reference；
+Agent 规则的要点：在书桌根目录执行 evolve，不在子仓中执行（会在子仓里生成 .evolve/ 与 .codegraph/，算作未提交的改动）；开始前先检索；wiki/ 只在主书桌修改；没有确认的写成 episodic；用户确认的用 --root <主书桌绝对路径> 提交并写明 --evidence；修改已有条目之前先读主书桌的原文；不加 --apply，也不执行 kb apply；任务完成、重置或拆除之前列出值得保留的 episodic；
+拆除：不论当时的知识引擎，书桌根目录的 .evolve、.workflow 与 .maestroignore，以及改动过的 wiki/，改名移入 <rootDir>/.polydesk-quarantine/<desk>-knowledge-<timestamp>/；没有改动过的 wiki/ 与 .codegraph 直接删除，它们都可以重新得到。.codegraph 中有子目录时不是 evolve 建的，留在原处。wiki 是子仓名称或自己是 Git 仓库时不动它。子仓中被忽略的 .evolve 与 .workflow 目录移入 <desk>-<repo>-knowledge-<timestamp>/ 的对应位置，仍须经 confirmedIgnoredDirs 勾选；名称在 cacheDirNames 中的照旧随子仓删除。没有全部移走就不移除该仓；
+已知限制：项目根目录外面还有一层 Git 仓库时，Agent 自己执行的 evolve search 搜不到代码，插件建立的索引不受影响；Windows 上不对接；
+测试：第 8.1、8.6 节之外，test/integration/evolve-real.test.ts 用真实的 evolve 走完建立 Wiki、复制、检索、提交、批准、再次同步与更新索引。用环境变量 POLYDESK_EVOLVE_PATH 指定命令，否则在 PATH 中查找，都没有时跳过；发布之前必须执行，发布门槛不接受跳过的用例。

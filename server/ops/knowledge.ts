@@ -1,14 +1,22 @@
-// 经验回流的两个 RPC：读取待审条数与整理指令，手动收集。复位与拆除时的自动收集不经过这里。
+// 知识的两个 RPC：读取待审条数与各书桌的 Wiki 是否最新，手动同步 Wiki。
+import path from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
-import type { knowledgeCollectRpc, knowledgeInboxRpc } from "../../shared/rpc";
-import { curateInstruction } from "../curate-instruction";
-import { guardWrite } from "../desk-ops";
-import { collectAll, MAESTRO_OFF, readInbox, unavailableReason } from "../knowledge-inbox";
+import type { knowledgeInboxRpc, syncWikiRpc } from "../../shared/rpc";
+import { shellQuote } from "../../shared/shell";
+import { guardWrite, runForEach, wikiPaths } from "../desk-ops";
+import { busyText } from "../health";
+import { deskKey } from "../locks";
+import { countPending, readStrays } from "../proposals";
 import type { PaseoApi, PoolConfig, ServerDeps } from "../types";
 import { InputError } from "../validate";
+import { readSourceProblem, readWikiStatus, syncWiki } from "../wiki";
 
 /** 同步 RPC 总预算 20 秒，留 2 秒给超时后终止进程。 */
 const BUDGET_MS = 18_000;
+const EVOLVE_OFF = "项目没有启用 Evolve";
+const SYNC = { operation: "sync-wiki", signature: "sync-wiki" } as const;
+
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 function findPool(deps: ServerDeps, poolId: string): PoolConfig {
   const pool = deps.registry.read().pools.find(({ id }) => id === poolId);
@@ -16,47 +24,74 @@ function findPool(deps: ServerDeps, poolId: string): PoolConfig {
   return pool;
 }
 
-/** 只读：不检查归属标记，也不建立待审 Session。读不出时只给原因，不返回 0。 */
+const copiesOf = ({ desks, mainDeskName }: PoolConfig) => desks.filter(({ name, state }) => name !== mainDeskName && state === "ready");
+
+/** 只读：不检查归属标记。读不出条数时只给原因，不返回 0。 */
 export async function readKnowledgeInbox(
   deps: ServerDeps,
   _paseo: PaseoApi,
-  { poolId, includeAuto = false }: RpcInput<typeof knowledgeInboxRpc>,
+  { poolId }: RpcInput<typeof knowledgeInboxRpc>,
   budgetMs = BUDGET_MS,
 ): Promise<RpcOutput<typeof knowledgeInboxRpc>> {
   const deadline = Date.now() + budgetMs;
   if (deps.registry.error() !== null) return { blockedReason: "registry_error", warnings: [] };
   const pool = findPool(deps, poolId);
-  const mainWorkspaceId = pool.desks.find(({ name }) => name === pool.mainDeskName)?.paseoWorkspaceId;
-  const unavailable = await unavailableReason(deps, pool, deadline);
-  if (unavailable !== null) return { mainWorkspaceId, detail: unavailable, warnings: [] };
-  const inbox = await readInbox(deps, pool, deadline);
-  if (!inbox.ok) return { mainWorkspaceId, detail: inbox.message, warnings: [] };
-  const { sessions, pending, autoPending } = inbox.value;
-  const sessionIds = sessions.filter((session) => session.pending > 0 && (includeAuto || !session.auto)).map(({ id }) => id);
-  return { pending, autoPending, instruction: curateInstruction({ sessionIds }), mainWorkspaceId, warnings: [] };
+  if (pool.knowledgeEngine !== "evolve") return { detail: EVOLVE_OFF, warnings: [] };
+  const mainDesk = path.join(pool.rootDir, pool.mainDeskName);
+  const sourceProblem = await readSourceProblem(mainDesk).catch((error: unknown) => `主工作区的 wiki/ 读取失败：${errorText(error)}`);
+  const [counted, { strays, failures }, states] = await Promise.all([
+    countPending(deps, mainDesk, deadline),
+    readStrays(deps, pool, pool.desks, deadline),
+    runForEach(sourceProblem === null ? copiesOf(pool) : [], 3, async ({ name }) => {
+      const status = await readWikiStatus({ mainDesk, deskPath: path.join(pool.rootDir, name) }).catch((error: unknown) => errorText(error));
+      return { name, status };
+    }),
+  ]);
+  const unreadable = states.flatMap(({ name, status }) => (typeof status === "string" ? [`${name} 的 Wiki 状态读取失败：${status}`] : []));
+  return {
+    ...(counted.ok ? { pending: counted.value } : { detail: counted.message }),
+    strays,
+    outdated: states.flatMap(({ name, status }) => (typeof status !== "string" && !status.synced ? [name] : [])),
+    command: `evolve kb ui --root ${shellQuote(mainDesk)}`,
+    warnings: [...failures.map(({ place, message }) => `${place} 的待审提案读取失败：${message}`), ...(sourceProblem === null ? [] : [sourceProblem]), ...unreadable],
+  };
 }
 
-/** 各系统最近一次手动收集。 */
-const manualJobs = new Map<string, string>();
-
-export async function collectKnowledge(
+/** 逐张取锁，正在操作的略过。文件很少，直接完成后返回，不建 job。 */
+export async function syncWikis(
   deps: ServerDeps,
   _paseo: PaseoApi,
-  { poolId }: RpcInput<typeof knowledgeCollectRpc>,
-): Promise<RpcOutput<typeof knowledgeCollectRpc>> {
-  if (deps.registry.error() !== null) return { blockedReason: "registry_error", warnings: [] };
-  const found = findPool(deps, poolId);
-  const blockedReason = await guardWrite(deps, found);
-  if (blockedReason !== null) return { blockedReason, warnings: [] };
-  const unavailable = await unavailableReason(deps, found, Date.now() + BUDGET_MS);
-  if (unavailable !== null) return { detail: unavailable, warnings: [] };
+  { poolId }: RpcInput<typeof syncWikiRpc>,
+): Promise<RpcOutput<typeof syncWikiRpc>> {
+  if (deps.registry.error() !== null) return { blockedReason: "registry_error", synced: [], warnings: [] };
+  const blockedReason = await guardWrite(deps, findPool(deps, poolId));
+  if (blockedReason !== null) return { blockedReason, synced: [], warnings: [] };
+  const pool = findPool(deps, poolId); // 检查期间设置可能已改变
+  if (pool.knowledgeEngine !== "evolve") return { detail: EVOLVE_OFF, synced: [], warnings: [] };
 
-  // 检查期间设置可能已改变，重新读取。从这里到 start 不能有 await，否则同时发出的两次请求会各启动一个 job
-  const pool = findPool(deps, poolId);
-  if (pool.knowledgeEngine !== "maestro") return { detail: MAESTRO_OFF, warnings: [] };
-  const latest = manualJobs.get(poolId);
-  if (latest !== undefined && deps.jobs.get(latest)?.status === "running") return { jobId: latest, warnings: [] };
-  const jobId = deps.jobs.start({ kind: "collect", poolId, steps: [], leases: [], run: (job) => collectAll(deps, job, pool) });
-  manualJobs.set(poolId, jobId);
-  return { jobId, warnings: [] };
+  const sourceProblem = await readSourceProblem(path.join(pool.rootDir, pool.mainDeskName));
+  if (sourceProblem !== null) return { detail: sourceProblem, synced: [], warnings: [] };
+  const synced: string[] = [];
+  const warnings: string[] = [];
+  for (const { name } of copiesOf(pool)) {
+    const key = deskKey(poolId, name);
+    const lease = deps.deskLocks.tryAcquire(key, SYNC);
+    if (lease === null) {
+      const holder = deps.deskLocks.holder(key);
+      warnings.push(`${name} 未同步：${holder === null ? "工作区正忙，请重试" : busyText(holder)}`);
+      continue;
+    }
+    try {
+      // 取锁之前可能已删除，不能把目录再建出来
+      if (!copiesOf(findPool(deps, poolId)).some((desk) => desk.name === name)) continue;
+      const { result, message, isNotice } = await syncWiki(wikiPaths(deps, pool, name));
+      if (result === "synced") synced.push(name);
+      if (result === "skipped" || result === "missing" || isNotice) warnings.push(`${name}：${message}`);
+    } catch (error) {
+      warnings.push(`${name} 未同步：${errorText(error)}`);
+    } finally {
+      lease.release();
+    }
+  }
+  return { synced, warnings };
 }

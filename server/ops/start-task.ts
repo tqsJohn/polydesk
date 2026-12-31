@@ -219,7 +219,7 @@ async function runStartTask(
     }
     return true;
   };
-  if (pending.length > 0 && !(await switchWithReindex(deps, ctx, switchAll))) return;
+  if (pending.length > 0 && !(await switchWithReindex(deps, job, ctx, switchAll))) return;
 
   try {
     await updateDesk(deps, ctx, (record) => {

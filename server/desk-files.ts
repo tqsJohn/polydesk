@@ -13,7 +13,7 @@ const errorCode = (error: unknown): string => (error as NodeJS.ErrnoException).c
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /** 不存在时为 null，其他错误（如无权限）照常抛出，不当作不存在。 */
-async function lstatOrNull(target: string): Promise<Stats | null> {
+export async function lstatOrNull(target: string): Promise<Stats | null> {
   try {
     return await lstat(target);
   } catch (error) {

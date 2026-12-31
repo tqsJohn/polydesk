@@ -5,7 +5,6 @@ import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { BlockedReason, resetDeskRpc } from "../../shared/rpc";
 import { utcStamp } from "../data-dir";
 import { busyResponse, deskNotFound, fetchBeforeJob, findDeskByDir, findDeskByName, guardWrite, switchWithReindex } from "../desk-ops";
-import { collectFromDesk } from "../knowledge-inbox";
 import { readDeskActivity } from "../paseo";
 import {
   activityConfirmations, checkFailedMessage, compareHeads, gitConfirmations, inspectDesk, newGitConfirmations,
@@ -131,12 +130,11 @@ async function runReset(
   approved: Heads,
   confirmStaleBase: boolean,
 ): Promise<void> {
-  await collectFromDesk(deps, job, ctx); // 在切换之前：切换后子仓中的 .workflow 可能随分支改变
   if (!(await fetchTrunks(deps, job, ctx, approved, confirmStaleBase))) return;
   const heads = await recheck(deps, job, ctx, approved);
   if (heads === null) return;
   if (!(await saveHeads(deps, job, ctx, heads))) return;
-  if (!(await switchWithReindex(deps, ctx, () => switchAll(deps, job, ctx, heads)))) return;
+  if (!(await switchWithReindex(deps, job, ctx, () => switchAll(deps, job, ctx, heads)))) return;
   await finishReset(deps, job, ctx);
 }
 

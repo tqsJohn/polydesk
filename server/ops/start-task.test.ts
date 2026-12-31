@@ -656,14 +656,13 @@ describe("原来是只看不改的工作区", () => {
 
 describe("代码索引", () => {
   it("切换之后在后台建立；没有切换任何仓时不建立；索引失败不影响新建分支", async () => {
-    await harness.deps.registry.mutate((draft) => void (draft.pools[0].knowledgeEngine = "maestro"));
-    await mkdir(path.join(harness.deskPath("work2"), ".workflow"));
-    const synced = (): number => harness.maestroCalls().filter(({ args }) => args[0] === "kg").length;
+    await harness.deps.registry.mutate((draft) => void (draft.pools[0].knowledgeEngine = "evolve"));
+    const synced = (): number => harness.evolveCalls().filter(({ args }) => args[0] === "code").length;
     expect(await run()).toMatchObject({ kind: "start-task", status: "succeeded" });
     await harness.waitIndex();
     expect(synced()).toBe(1);
     const failed = harness.deps.codeIndex.failedJob(harness.deps.registry.read().pools[0]) ?? "";
-    expect(harness.deps.jobs.get(failed)).toMatchObject({ kind: "index", status: "failed", steps: [{ desk: "work2", message: expect.stringContaining("找不到 maestro") }] });
+    expect(harness.deps.jobs.get(failed)).toMatchObject({ kind: "index", status: "failed", steps: [{ desk: "work2", message: expect.stringContaining("找不到 evolve") }] });
 
     // 清除起点记录失败后用同一分支名重跑：分支都已建好
     harness.failRegistryWrite(3);

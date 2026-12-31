@@ -2,7 +2,7 @@ import { type ReactNode, useState } from "react";
 import { View } from "react-native";
 import type { PoolSummary } from "../../shared/rpc";
 import { useCopy } from "../hooks/useCopy";
-import { fetchTimeText, quarantineNote } from "../logic/messages";
+import { fetchTimeText, QUARANTINE_NOTE } from "../logic/messages";
 import type { UiTheme } from "../theme";
 import { Button, FoldButton, Row, UiText } from "./controls";
 import type { BackupEntry } from "./types";
@@ -32,7 +32,7 @@ export function StorageSection({ pools, backups, ui }: StorageSectionProps) {
       <StorageList
         ui={ui}
         title="待清理目录"
-        note={quarantineNote(pools.some(({ knowledgeEngine }) => knowledgeEngine === "maestro"))}
+        note={QUARANTINE_NOTE}
         testID="polydesk-storage-quarantine"
       >
         {newestFirst(pools.flatMap(({ name, quarantine }) => quarantine.map((item) => ({ ...item, name }))), ({ createdAt }) => createdAt).map(({ name, path, createdAt }) => (

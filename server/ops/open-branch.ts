@@ -313,7 +313,7 @@ async function runOpenBranch(
   }
   const switchPending = (): Promise<boolean> => switchAll(deps, job, ctx, input, pending);
   // 没有要切换的仓时不影响索引；只看不改仍要记下 viewing
-  if (!(await (pending.length > 0 ? switchWithReindex(deps, ctx, switchPending) : switchPending()))) return;
+  if (!(await (pending.length > 0 ? switchWithReindex(deps, job, ctx, switchPending) : switchPending()))) return;
   if (input.purpose === "view") return;
 
   try {

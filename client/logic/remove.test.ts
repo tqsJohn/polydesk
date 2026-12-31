@@ -1,7 +1,7 @@
 import type { RpcOutput } from "@getpaseo/plugin";
 import { describe, expect, it } from "vitest";
 import type { BlockedReason, HeadInfo, removeDeskRpc } from "../../shared/rpc";
-import { blockedText, quarantineNote } from "./messages";
+import { blockedText, QUARANTINE_NOTE } from "./messages";
 import {
   canSubmitRemove, markDemoted, needsWorkspaceRestore, nothingLostText, removeBlockedText, removeNotes, removeRows, staleText, toRemoveRequest,
   uncachedDirs, uncheckedText,
@@ -27,6 +27,7 @@ const precheck = (fields: Partial<RemoveOutput> = {}): RemoveOutput => ({
     { scriptName: "web", workspaceId: "ws-1", directory: "/pool/work2" },
     { scriptName: "web", workspaceId: "ws-2", directory: "/pool/work2/frontend" },
   ],
+  movedRootItems: [],
   ignoredFiles: ["frontend/.env.local"],
   ignoredDirs: [
     { path: "frontend/data", sizeBytes: 12_897_485, isCache: false, mark: "m-data" },
@@ -116,10 +117,10 @@ describe("要勾选的目录", () => {
   });
 });
 
-describe("开启 Maestro 时的说明", () => {
+describe("移走的知识", () => {
   type Dir = RemoveOutput["ignoredDirs"][number];
-  const MOVED = ["frontend/.workflow", "frontend/.workflow/sessions"];
-  const OTHERS = ["frontend/.workflow-old", "frontend/packages/.workflow", "backend/logs"];
+  const MOVED = ["frontend/.workflow", "frontend/.evolve/sessions"];
+  const OTHERS = ["frontend/.evolve-old", "frontend/packages/.evolve", "backend/logs"];
   const dir = (path: string, fields: Partial<Dir> = {}): Dir => ({ path, sizeBytes: 512, isCache: false, ...fields });
   const withDirs = (dirs: Dir[], fields: Partial<RemoveOutput> = {}): RemoveOutput => precheck({ ignoredDirs: dirs, ...fields });
   /** 每个目录的说明，与是否归入「会移到待清理目录」。 */
@@ -152,7 +153,7 @@ describe("开启 Maestro 时的说明", () => {
     const shown = withDirs([dir(path, { isMoved: true }), dir("backend/logs")]);
 
     it.each<[string, Dir, Partial<RemoveOutput>]>([
-      ["关闭 Maestro", dir(path), {}],
+      ["不在缓存名单中", dir(path), {}],
       ["加入缓存名单，此时本来不需要确认", dir(path, { isCache: true, sizeBytes: null }), { needsConfirm: undefined }],
     ])("原先移走、现在会删除的目录（%s）写明变化，重新勾选后才能提交", (_title, current, fields) => {
       const output = markDemoted(withDirs([current, dir("backend/logs")], fields), shown);
@@ -178,20 +179,16 @@ describe("开启 Maestro 时的说明", () => {
     });
   });
 
-  it("写明经验与 .workflow 的去向，没有时省略；是否移走以预检为准", () => {
-    const rows = (fields: Partial<RemoveOutput>) => removeRows(precheck({ needsConfirm: undefined, ...fields }), DESK);
-    const workflow = { kind: "workflow", items: [".workflow"], fate: "移到待清理目录" };
+  it("写明根目录中移走的内容，没有时省略", () => {
+    const rows = (movedRootItems: string[]) => removeRows(precheck({ needsConfirm: undefined, movedRootItems }), DESK);
     const cache = { kind: "cache_dirs", items: ["frontend/node_modules"], fate: "缓存，直接删除" };
-    expect(rows({ movesWorkflow: true })).toEqual([workflow, cache]);
-    expect(rows({})).toEqual([cache]);
-    expect(removeNotes(precheck({ movesWorkflow: true }))).toBe("所有分支都会保留，Paseo 中的该工作区会归档。没有建分支、之后又切走的提交不在检查范围内，删除后无法找回。删除前会先收集知识。");
+    expect(rows([".evolve", "wiki"])).toEqual([{ kind: "root_items", items: [".evolve", "wiki"], fate: "移到待清理目录" }, cache]);
+    expect(rows([])).toEqual([cache]);
     expect(removeNotes(precheck())).toBe("所有分支都会保留，Paseo 中的该工作区会归档。没有建分支、之后又切走的提交不在检查范围内，删除后无法找回。");
   });
 
-  it("quarantineNote：没有系统开启时为原文，开启时写明移入的 .workflow 与补收", () => {
-    expect(quarantineNote(false)).toBe("新建中断时的残留目录。PolyDesk 不会自动删除，请确认后手动清理");
-    expect(quarantineNote(true)).toContain("删除工作区时保留的 .workflow");
-    expect(quarantineNote(true)).toContain("收集知识");
+  it("待清理目录的说明写明其中可能有知识", () => {
+    for (const name of [".evolve", "wiki", ".workflow"]) expect(QUARANTINE_NOTE).toContain(name);
   });
 });
 

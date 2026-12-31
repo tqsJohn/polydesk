@@ -5,7 +5,6 @@ import {
   expandPoolRpc,
   fetchAllRpc,
   jobWatchSubscription,
-  knowledgeCollectRpc,
   knowledgeInboxRpc,
   listBranchesRpc,
   listPoolsRpc,
@@ -18,13 +17,14 @@ import {
   resetDeskRpc,
   resolveRescueRpc,
   startTaskRpc,
+  syncWikiRpc,
   takeoverPoolRpc,
   unregisterPoolRpc,
 } from "../shared/rpc";
 import { listBranches } from "./ops/branches";
 import { expandPool } from "./ops/expand";
 import { fetchAll } from "./ops/fetch-all";
-import { collectKnowledge, readKnowledgeInbox } from "./ops/knowledge";
+import { readKnowledgeInbox, syncWikis } from "./ops/knowledge";
 import { dismissJobs, listPools } from "./ops/list";
 import { openBranch } from "./ops/open-branch";
 import { registerPool, takeoverPool, unregisterPool } from "./ops/register";
@@ -106,9 +106,9 @@ export function registerHandlers(server: Pick<PluginServerContext, "handle">, de
     await ready;
     return readKnowledgeInbox(deps, paseo, input);
   });
-  server.handle(knowledgeCollectRpc, async (input, { paseo }) => {
+  server.handle(syncWikiRpc, async (input, { paseo }) => {
     await ready;
-    return collectKnowledge(deps, paseo, input);
+    return syncWikis(deps, paseo, input);
   });
   server.handle(dismissJobsRpc, async (input, { paseo }) => {
     await ready;

@@ -195,28 +195,9 @@ describe("单个工作区的操作", () => {
   });
 });
 
-describe("收集知识的进度", () => {
-  it("逐个来源写，只有一个来源时也不按仓库计数", () => {
-    const steps = [repo("work2", "backend", "done", "已收集 0 条"), note("work2", "done", "已收集 2 条"), note("待清理目录 甲", "running", "")];
-    expect(title({ kind: "collect", steps })).toBe("收集知识：1 / 2 完成");
-    expect(rowsOf({ kind: "collect", steps })).toEqual(["running 1｜待清理目录 甲｜", "done 1｜work2｜", "done 1｜work2｜backend：已收集 0 条", "done 1｜work2｜已收集 2 条"]);
-    expect(title({ kind: "collect", steps: steps.slice(0, 2) })).toBe("收集知识：1 / 1 完成");
-    expect(title({ kind: "collect" })).toBe("收集知识：进行中");
-  });
-
-  it("汇总写在主工作区上，不改变主工作区自己的结果", () => {
-    const summary: JobStep = { desk: "work1", status: "skipped", message: "已收集 2 条知识；有 1 个来源未收集完", isNote: true };
-    const fields: Partial<JobSnapshot> = { kind: "collect", status: "failed", steps: [note("work2", "failed", "读取失败"), note("work3", "done", "已收集 2 条"), note("work1", "done", "已收集 0 条"), summary] };
-    expect(title(fields)).toBe("收集知识：2 / 3 完成，1 个失败");
-    expect(rowsOf(fields)).toEqual([
-      "failed 1｜work2｜读取失败", "notice 0｜work1｜已收集 2 条知识；有 1 个来源未收集完", "done 2｜work3、work1｜", "done 2｜work3｜已收集 2 条", "done 2｜work1｜已收集 0 条",
-    ]);
-  });
-});
-
 it("每一步的说明都找得到，不论写在哪一行", () => {
   const statuses: JobStep["status"][] = ["done", "skipped", "failed"];
-  for (const kind of ["expand", "reset", "collect"] as const) for (const first of statuses) for (const second of statuses) for (const own of statuses) {
+  for (const kind of ["expand", "reset"] as const) for (const first of statuses) for (const second of statuses) for (const own of statuses) {
     const steps = [repo("work2", "backend", first, "甲"), repo("work2", "frontend", second, "乙"), note("work2", own, "丙")];
     const more = kind === "expand" ? [...steps, ...all("work3", "done")] : steps;
     const text = rowsOf({ kind, status: "failed", steps: more }).join();
@@ -234,8 +215,8 @@ describe("建立代码索引的进度", () => {
   });
 
   it("失败时写明原因", () => {
-    const failed: JobStep = { desk: "work4", status: "failed", message: "找不到 maestro" };
+    const failed: JobStep = { desk: "work4", status: "failed", message: "找不到 evolve" };
     expect(title({ kind: "index", status: "failed", steps: [steps[0], failed] })).toBe("建立代码索引：1 / 2 完成，1 个失败");
-    expect(rowsOf({ kind: "index", status: "failed", steps: [failed] })).toEqual(["failed 1｜work4｜找不到 maestro"]);
+    expect(rowsOf({ kind: "index", status: "failed", steps: [failed] })).toEqual(["failed 1｜work4｜找不到 evolve"]);
   });
 });

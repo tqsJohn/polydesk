@@ -54,7 +54,6 @@ describe("jobSpeech", () => {
     }, false, "新建工作区：0 / 5 完成，5 个失败。work2：目录已存在：work2。work3：目录已存在：work3。work4：目录已存在：work4。另有 2 条失败原因"],
     ["断线", { kind: "expand", status: "running", steps: [...steps] }, true, "新建工作区，work3：正在重新连接"],
     ["多个工作区", { kind: "expand", status: "running", steps: ["work3", "work4", "work5"].map((desk) => ({ desk, status: "pending" as const })) }, false, "新建工作区，work3 等 3 个工作区：进行中"],
-    ["收集时逐个加入，不写", { kind: "collect", status: "running", steps: [...steps] }, false, "收集知识：进行中"],
     ["旧版没有 kind", { status: "running" }, false, "进行中"],
     ["进度丢失而没有别的内容，由提示框念", { status: "lost" }, false, null],
     ["进度丢失，念出丢失之前的", { kind: "start-task", status: "lost", steps: [...steps] }, false, "新建分支 work3 的进度已丢失，此前 1 / 2 个仓库完成"],
@@ -516,12 +515,5 @@ describe("theme", () => {
     expect([look("primary"), look("secondary"), look("secondary", true), look("danger")]).toEqual([
       { tone: "onPrimary", fill: ui.primary }, { tone: "text", fill: ui.card }, { tone: "textMuted", fill: "transparent" }, { tone: "danger", fill: ui.card },
     ]);
-  });
-});
-
-describe("收集经验", () => {
-  it("N-05 标题为「收集经验」，进行中与完成后都不登记 workspace", () => {
-    expect(jobTitle(jobReport(snapshot({ kind: "collect", status: "running" })))).toEqual([{ text: "收集知识：进行中" }]);
-    for (const status of ["running", "succeeded", "failed"] as const) expect(needsWorkspaceRegister(snapshot({ kind: "collect", status }))).toBe(false);
   });
 });

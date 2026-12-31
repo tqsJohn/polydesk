@@ -41,10 +41,10 @@ describe("poolFormFilled", () => {
   it.each<[string, PoolSummary | null]>([["添加项目", null], ["设置", saved]])("%s：打开时不算，改过任何一项都算", (_title, opened) => {
     const form = poolForm(opened);
     expect(poolFormFilled(form, opened, {})).toBe(false);
-    for (const key of ["name", "rootDir", "deskPrefix", "syncFiles", "knowledgeSources"] as const) {
+    for (const key of ["name", "rootDir", "deskPrefix", "syncFiles"] as const) {
       expect(poolFormFilled({ ...form, [key]: `${form[key]}x` }, opened, {})).toBe(true);
     }
-    expect(poolFormFilled({ ...form, knowledgeEngine: "maestro" }, opened, {})).toBe(true);
+    expect(poolFormFilled({ ...form, knowledgeEngine: "evolve" }, opened, {})).toBe(true);
   });
 
   it("选过基准分支算，选回原来的不算", () => {

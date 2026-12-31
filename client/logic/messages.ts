@@ -121,11 +121,9 @@ const CONFIRM_TEXT: Record<NeedsConfirm, string> = {
 
 export const confirmText = (item: NeedsConfirm): string => CONFIRM_TEXT[item];
 
-/** 隔离区的说明。usesMaestro 为有系统开启了 Maestro，此时拆除会把 .workflow 移进来。 */
-export const quarantineNote = (usesMaestro: boolean): string =>
-  usesMaestro
-    ? "新建中断时的残留目录，以及删除工作区时保留的 .workflow。PolyDesk 不会自动删除，请确认后手动清理。其中未收集的知识可用「收集知识」补充收集"
-    : "新建中断时的残留目录。PolyDesk 不会自动删除，请确认后手动清理";
+/** 隔离区的说明。 */
+export const QUARANTINE_NOTE =
+  "新建中断时的残留目录，以及删除工作区、同步 Wiki 时移走的知识（.evolve、wiki、旧版的 .workflow）。PolyDesk 不会自动删除，请确认后手动清理";
 
 const MINUTE_MS = 60_000;
 

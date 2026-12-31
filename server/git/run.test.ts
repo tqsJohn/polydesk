@@ -5,7 +5,7 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGitFixture, type GitFixture } from "../../test/support/git-fixture";
 import type { GitCommandClass, GitRunner } from "../types";
-import { createGitRunner, createMaestroRunner, GIT_GLOBAL_ARGS, GitCommandNotAllowedError, MaestroCommandNotAllowedError } from "./run";
+import { createEvolveRunner, createGitRunner, EvolveCommandNotAllowedError, GIT_GLOBAL_ARGS, GitCommandNotAllowedError } from "./run";
 
 let dir: string;
 const at = (name: string): string => path.join(dir, name);
@@ -619,35 +619,20 @@ describe("version", () => {
   });
 });
 
-describe("maestro", () => {
-  const EVIDENCE = `.workflow/polydesk-inbox/${"a".repeat(64)}.md`;
-  const LINK_MAIN = ["workspace", "link", "/srv/work1", "--name", "main", "--share", "spec,knowhow,domain"];
-  const LINK_SOURCE = ["workspace", "link", "/srv/old", "--name", "old", "--share", "knowhow,domain"];
-  const OPEN = ["session", "open", "PolyDesk 待审区", "--id", "polydesk-inbox", "--participant", "polydesk", "--json"];
-  const REVIEW = ["knowledge", "review", "20261225-plan", "--json"];
-  const STAGE_HEAD = ["knowledge", "stage", "--session", "polydesk-inbox", "--content-file", EVIDENCE, "--evidence", `${EVIDENCE}:1`, "--action", "propose"];
-  const STAGE_TAIL = ["--json", "knowhow", "--", "标题"];
-  const STAGE = [...STAGE_HEAD, ...STAGE_TAIL];
-  const LIST = ["workspace", "list", "--json"];
+describe("evolve", () => {
+  const changes = (root = dir): string[] => ["kb", "changes", "--root", root];
+  const codeSync = (root = dir): string[] => ["code", "sync", "--root", root];
 
   /** 每次启动在 calls 中记一行参数。 */
-  async function fakeMaestro(body: string): Promise<string> {
-    const file = at("maestro");
+  async function fakeEvolve(body: string): Promise<string> {
+    const file = at("evolve");
     await writeFile(file, `#!/bin/sh\nDIR='${dir}'\necho "$*" >> "$DIR/calls"\n${body}\n`, { mode: 0o755 });
     return file;
   }
 
   it("R392 白名单内的命令原样传入参数，在 cwd 中执行", async () => {
-    const maestroPath = await fakeMaestro(`pwd; for arg in "$@"; do printf '%s\\n' "$arg"; done`);
-    const runner = createMaestroRunner({ maestroPath });
-    const allowed = [
-      ["--version"], ["workspace", "identity", "init"], LIST, LINK_MAIN, LINK_SOURCE, ["search-daemon", "stop"],
-      ["session", "list", "--json"], REVIEW, ["kg", "sync"],
-      OPEN, ...["polydesk-inbox-auto", "polydesk-inbox-2", "polydesk-inbox-auto-10"].map((id) => OPEN.with(4, id)),
-      STAGE, [...STAGE_HEAD, "--type", "tip", ...STAGE_TAIL],
-      [...STAGE_HEAD, "--category", "coding", "--type", "tip", "--keywords", "a,b", "--json", "spec", "--", "--write"],
-    ];
-    for (const args of allowed) {
+    const runner = createEvolveRunner({ evolvePath: await fakeEvolve(`pwd; for arg in "$@"; do printf '%s\\n' "$arg"; done`) });
+    for (const args of [changes("/srv/有 空格"), codeSync()]) {
       const result = await runner.run(args, { cwd: dir });
       expect(result, args.join(" ")).toMatchObject({ ok: true, code: 0, message: "" });
       expect(result.stdout.trimEnd().split("\n")).toEqual([dir, ...args]);
@@ -655,183 +640,128 @@ describe("maestro", () => {
   });
 
   it("R392 白名单之外的命令与参数都被拒绝，没有启动进程", async () => {
-    const runner = createMaestroRunner({ maestroPath: await fakeMaestro("exit 0") });
+    const runner = createEvolveRunner({ evolvePath: await fakeEvolve("exit 0") });
     const rejected = [
-      [], ["search", "x", "--json"], ["search-daemon", "start"], ["--help"], ["--version", "--json"],
-      ["kg"], ["kg", "sync", "--force"], ["kg", "sync", "/srv/other"], ["kg", "rebuild"],
-      ["issue", "create", "x"], ["issue", "list", "--json"], ["issue", "list", "--json", "--status", "open,in_progress"], ["issue", "list", "--json", "--status", "closed"],
-      ["knowledge", "promote", "polydesk-inbox", "--candidate", "x"], ["knowledge", "review", "polydesk-inbox", "--refresh", "--json"],
-      [...REVIEW, "--refresh"], REVIEW.with(2, "--refresh"), REVIEW.with(2, "../x"),
-      // 链接：带写权限、共享范围不符、相对路径、名称不合法
-      [...LINK_MAIN, "--write", "knowhow"], [...LINK_SOURCE, "--write", "knowhow"], LINK_SOURCE.with(6, "spec,knowhow,domain"),
-      LINK_MAIN.with(6, "knowhow,domain"), LINK_MAIN.with(2, "work1"), LINK_SOURCE.with(4, "-x"), LINK_SOURCE.with(4, "a b"),
-      ["workspace", "unlink", "old"], ["workspace", "identity", "reseed"], ["workspace", "list"],
-      // 待审 Session：编号、执行者、说明
-      ...["polydesk-inbox-1", "polydesk-inbox-02", "polydesk-inbox-x", "other"].flatMap((id) => [OPEN.with(4, id), STAGE.with(3, id)]),
-      OPEN.with(2, "--resume"), OPEN.with(2, ""), OPEN.with(6, "other"), OPEN.toSpliced(5, 2),
-      // 暂存：action、证据、目标、可选参数的顺序
-      STAGE.with(9, "supersede"), STAGE.toSpliced(8, 2), STAGE.with(5, "/etc/passwd"), STAGE.with(7, EVIDENCE),
-      STAGE.with(7, `.workflow/polydesk-inbox/${"b".repeat(64)}.md:1`), STAGE.with(11, "domain"), STAGE.toSpliced(12, 1), [...STAGE, "正文"],
-      [...STAGE_HEAD, "--type", "tip", "--category", "coding", ...STAGE_TAIL], [...STAGE_HEAD, "--repo", "main", ...STAGE_TAIL],
-      [...STAGE_HEAD, "--type", ...STAGE_TAIL],
+      [], ["--version"], ["kb"], ["kb", "changes"], ["kb", "changes", "--root"], changes("work1"), changes("--apply"), [...changes(), "--json"],
+      ["code", "build", "--root", dir], [...codeSync(), "--force"], codeSync("../x"),
+      ["kb", "add", "--root", dir], ["kb", "apply", "1", "--root", dir], ["kb", "propose", "x.json"], ["kb", "ui", "--root", dir], ["kb", "build", "--root", dir],
+      ["skill", "install"], ["session", "create", "x"],
     ];
     for (const args of rejected) {
       const error = await runner.run(args, { cwd: dir }).catch((reason: unknown) => reason);
-      expect(error, args.join(" ")).toBeInstanceOf(MaestroCommandNotAllowedError);
+      expect(error, args.join(" ")).toBeInstanceOf(EvolveCommandNotAllowedError);
     }
     expect(await lines("calls")).toEqual([]);
   });
 
-  it("R392 不传入会改变项目或仓库定位的变量，保留 MAESTRO_HOME", async () => {
-    const env = { ...process.env, MAESTRO_PROJECT_ROOT: "/a", MAESTRO_ROOT: "/b", MAESTRO_HOME: "/home-m", GIT_DIR: "/c", GIT_CONFIG_KEY_0: "x", LC_ALL: "zh_CN.UTF-8" };
-    const { stdout } = await createMaestroRunner({ maestroPath: await fakeMaestro("env"), env }).run(LIST, { cwd: dir });
+  it("R392 不传入会改变仓库定位的变量，其余的保留", async () => {
+    const env = { ...process.env, EVOLVE_X: "保留", GIT_DIR: "/c", GIT_CONFIG_KEY_0: "x", LC_ALL: "zh_CN.UTF-8" };
+    const { stdout } = await createEvolveRunner({ evolvePath: await fakeEvolve("env"), env }).run(changes(), { cwd: dir });
     const names = stdout.split("\n").map((text) => text.split("=", 1)[0]);
-    for (const name of ["MAESTRO_PROJECT_ROOT", "MAESTRO_ROOT", "GIT_DIR", "GIT_CONFIG_KEY_0"]) expect(names).not.toContain(name);
-    expect(stdout).toContain("MAESTRO_HOME=/home-m\n");
+    for (const name of ["GIT_DIR", "GIT_CONFIG_KEY_0"]) expect(names).not.toContain(name);
+    expect(stdout).toContain("EVOLVE_X=保留\n");
     expect(stdout).toContain("LC_ALL=C\n");
   });
 
-  it("kg sync 写明项目目录就是 cwd，不让 git 向上找外层仓库，都不用环境中的；其他命令仍不传入", async () => {
-    const env = { ...process.env, MAESTRO_PROJECT_ROOT: "/a", MAESTRO_ROOT: "/b", GIT_CEILING_DIRECTORIES: "/c" };
-    const pattern = /^(MAESTRO_(PROJECT_)?ROOT|GIT_CEILING_DIRECTORIES)=/m;
-    const runner = createMaestroRunner({ maestroPath: await fakeMaestro("env"), env });
-    const { stdout } = await runner.run(["kg", "sync"], { cwd: dir });
-    expect(stdout.split("\n").filter((text) => pattern.test(text)).sort()).toEqual([`GIT_CEILING_DIRECTORIES=${path.dirname(dir)}`, `MAESTRO_PROJECT_ROOT=${dir}`]);
-    expect((await runner.run(LIST, { cwd: dir })).stdout).not.toMatch(/^MAESTRO_(PROJECT_)?ROOT=/m);
+  it("code sync 不让 git 向上找外层仓库，不用环境中的设置；其他命令不改动", async () => {
+    const runner = createEvolveRunner({ evolvePath: await fakeEvolve("env"), env: { ...process.env, GIT_CEILING_DIRECTORIES: "/c" } });
+    const ceiling = async (args: string[]): Promise<string[]> =>
+      (await runner.run(args, { cwd: dir })).stdout.split("\n").filter((text) => text.startsWith("GIT_CEILING_DIRECTORIES="));
+    expect(await ceiling(codeSync())).toEqual([`GIT_CEILING_DIRECTORIES=${path.dirname(dir)}`]);
+    expect(await ceiling(changes())).toEqual(["GIT_CEILING_DIRECTORIES=/c"]);
   });
 
-  it("kg sync 不受 15 秒的上限，也不占用查询的 2 个名额", async () => {
-    const maestroPath = await fakeMaestro(`until [ -e "$DIR/release" ]; do sleep 0.02; done`);
-    const runner = createMaestroRunner({ maestroPath, timeoutMs: 5_000 });
-    const sync = runner.run(["kg", "sync"], { cwd: dir });
-    const lists = [runner.run(LIST, { cwd: dir }), runner.run(LIST, { cwd: dir }), runner.run(LIST, { cwd: dir, deadline: Date.now() + 600 })];
-    expect(await lists[2]).toMatchObject({ ok: false, timedOut: true });
-    expect((await lines("calls")).sort()).toEqual(["kg sync", "workspace list --json", "workspace list --json"]);
+  it("code sync 不受 15 秒的上限，也不占用查询的 2 个名额", async () => {
+    const evolvePath = await fakeEvolve(`until [ -e "$DIR/release" ]; do sleep 0.02; done`);
+    const runner = createEvolveRunner({ evolvePath, timeoutMs: 5_000 });
+    const sync = runner.run(codeSync(), { cwd: dir });
+    const reads = [runner.run(changes(), { cwd: dir }), runner.run(changes(), { cwd: dir }), runner.run(changes(), { cwd: dir, deadline: Date.now() + 600 })];
+    expect(await reads[2]).toMatchObject({ ok: false, timedOut: true });
+    expect((await lines("calls")).sort()).toEqual([codeSync(), changes(), changes()].map((args) => args.join(" ")));
     await writeFile(at("release"), "");
-    expect((await Promise.all([sync, ...lists.slice(0, 2)])).map(({ ok }) => ok)).toEqual([true, true, true]);
+    expect((await Promise.all([sync, ...reads.slice(0, 2)])).map(({ ok }) => ok)).toEqual([true, true, true]);
   });
 
   it("signal 触发时终止整个进程组后才返回；已经触发的不启动进程", async () => {
-    const runner = createMaestroRunner({ maestroPath: await fakeMaestro(`sleep 60 & echo $! > "$DIR/child"; wait`) });
+    const runner = createEvolveRunner({ evolvePath: await fakeEvolve(`sleep 60 & echo $! > "$DIR/child"; wait`) });
     const control = new AbortController();
-    const result = runner.run(["kg", "sync"], { cwd: dir, signal: control.signal });
+    const result = runner.run(codeSync(), { cwd: dir, signal: control.signal });
     await vi.waitFor(async () => expect(await lines("child")).toHaveLength(1), 10_000);
     control.abort();
     expect(await result).toMatchObject({ ok: false, code: null, timedOut: false });
     expect(isAlive(Number((await lines("child"))[0]))).toBe(false);
-    expect(await runner.run(["kg", "sync"], { cwd: dir, signal: control.signal })).toMatchObject({ ok: false, code: null, message: "已取消，maestro 命令未执行" });
+    expect(await runner.run(codeSync(), { cwd: dir, signal: control.signal })).toMatchObject({ ok: false, code: null, message: "已取消，evolve 命令未执行" });
     expect(await lines("calls")).toHaveLength(1);
   });
 
   it("R392 没有设置 timeoutMs 时，deadline 先于 15 秒到达即终止整个进程组", async () => {
-    const runner = createMaestroRunner({ maestroPath: await fakeMaestro(`sleep 60 & echo $! > "$DIR/child"; wait`) });
+    const runner = createEvolveRunner({ evolvePath: await fakeEvolve(`sleep 60 & echo $! > "$DIR/child"; wait`) });
     const started = Date.now();
-    const result = await runner.run(LIST, { cwd: dir, deadline: started + 800 });
-    expect(result).toMatchObject({ ok: false, code: null, timedOut: true, message: "maestro workspace list 超时" });
+    const result = await runner.run(changes(), { cwd: dir, deadline: started + 800 });
+    expect(result).toMatchObject({ ok: false, code: null, timedOut: true, message: "evolve kb changes 超时" });
     expect(Date.now() - started).toBeGreaterThanOrEqual(800);
     expect(Date.now() - started).toBeLessThan(8_000);
     expect(isAlive(Number((await lines("child"))[0]))).toBe(false);
   });
 
   it("R392 timeoutMs 先到时按它结束；已过 deadline 的不启动进程", async () => {
-    const runner = createMaestroRunner({ maestroPath: await fakeMaestro("exec sleep 60"), timeoutMs: 200 });
+    const runner = createEvolveRunner({ evolvePath: await fakeEvolve("exec sleep 60"), timeoutMs: 200 });
     const started = Date.now();
-    expect(await runner.run(LIST, { cwd: dir, deadline: started + 30_000 })).toMatchObject({ ok: false, timedOut: true });
+    expect(await runner.run(changes(), { cwd: dir, deadline: started + 30_000 })).toMatchObject({ ok: false, timedOut: true });
     expect(Date.now() - started).toBeLessThan(8_000);
     const calls = await lines("calls");
-    expect(await runner.run(LIST, { cwd: dir, deadline: Date.now() - 1 })).toMatchObject({ ok: false, code: null, timedOut: true });
+    expect(await runner.run(changes(), { cwd: dir, deadline: Date.now() - 1 })).toMatchObject({ ok: false, code: null, timedOut: true });
     expect(await lines("calls")).toEqual(calls);
   });
 
   it("R392 最多 2 个并发，第 3 个等到 deadline 时不启动", async () => {
-    const maestroPath = await fakeMaestro(`until [ -e "$DIR/release" ]; do sleep 0.02; done`);
-    const runner = createMaestroRunner({ maestroPath });
-    const running = [runner.run(LIST, { cwd: dir }), runner.run(LIST, { cwd: dir })];
+    const runner = createEvolveRunner({ evolvePath: await fakeEvolve(`until [ -e "$DIR/release" ]; do sleep 0.02; done`) });
+    const running = [runner.run(changes(), { cwd: dir }), runner.run(changes(), { cwd: dir })];
     await vi.waitFor(async () => expect(await lines("calls")).toHaveLength(2), 10_000);
-    expect(await runner.run(LIST, { cwd: dir, deadline: Date.now() + 300 })).toMatchObject({ ok: false, timedOut: true });
+    expect(await runner.run(changes(), { cwd: dir, deadline: Date.now() + 300 })).toMatchObject({ ok: false, timedOut: true });
     expect(await lines("calls")).toHaveLength(2);
-    const waiting = runner.run(LIST, { cwd: dir });
+    const waiting = runner.run(changes(), { cwd: dir });
     await writeFile(at("release"), "");
     expect((await Promise.all([...running, waiting])).map(({ ok }) => ok)).toEqual([true, true, true]);
   });
 
-  it("失败时给出退出码与输出；目录不存在时不当作找不到 maestro", async () => {
-    const runner = createMaestroRunner({ maestroPath: await fakeMaestro("echo 'Error: already linked' >&2; exit 1") });
-    expect(await runner.run(LINK_MAIN, { cwd: dir })).toMatchObject({
-      ok: false, code: 1, timedOut: false, message: "maestro workspace link 失败（退出码 1）：Error: already linked",
+  it("失败时给出退出码与输出；找不到时说明查找的是 daemon 的 PATH；目录不存在时不当作找不到 evolve", async () => {
+    const missing = createEvolveRunner({ evolvePath: at("evolve") });
+    expect(await missing.run(changes(), { cwd: dir })).toMatchObject({
+      ok: false, code: null, message: "Paseo daemon 的 PATH 中找不到 evolve（可能与终端中的 PATH 不同）",
     });
-    expect(await runner.run(LIST, { cwd: at("gone") })).toMatchObject({ ok: false, code: null, message: `目录不存在：${at("gone")}` });
+    const runner = createEvolveRunner({ evolvePath: await fakeEvolve("echo 'Error: database is locked' >&2; exit 1") });
+    expect(await runner.run(changes(), { cwd: dir })).toMatchObject({
+      ok: false, code: 1, timedOut: false, message: "evolve kb changes 失败（退出码 1）：Error: database is locked",
+    });
+    expect(await runner.run(changes(), { cwd: at("gone") })).toMatchObject({ ok: false, code: null, message: `目录不存在：${at("gone")}` });
     expect(await lines("calls")).toHaveLength(1);
   });
 
-  it("available 找不到时说明查找的是 daemon 的 PATH，失败结果保留 30 秒；成功后一直缓存", async () => {
-    const runner = createMaestroRunner({ maestroPath: at("maestro") });
-    const missing = { ok: false, message: "Paseo daemon 的 PATH 中找不到 maestro（可能与终端中的 PATH 不同）" };
-    expect(await runner.available()).toEqual(missing);
-    await fakeMaestro("echo 0.5.91");
-    expect(await runner.available()).toEqual(missing);
-    expect(await lines("calls")).toEqual([]);
-    const now = Date.now();
-    vi.spyOn(Date, "now").mockImplementation(() => now + 31_000);
-    try {
-      expect(await Promise.all([runner.available(), runner.available()])).toEqual([{ ok: true }, { ok: true }]);
-    } finally {
-      vi.restoreAllMocks();
-    }
-    expect(await runner.available()).toEqual({ ok: true });
-    expect(await lines("calls")).toEqual(["--version"]);
-  });
-
-  it("available 的失败结果只保留 30 秒，期间不再启动进程", async () => {
-    const runner = createMaestroRunner({ maestroPath: await fakeMaestro("exit 1") });
-    const now = Date.now();
-    const clock = vi.spyOn(Date, "now").mockReturnValue(now);
-    try {
-      for (const [elapsed, started] of [[0, 1], [29_000, 1], [31_000, 2]]) {
-        clock.mockReturnValue(now + elapsed);
-        expect((await runner.available()).ok).toBe(false);
-        expect(await lines("calls"), `${elapsed} 毫秒后`).toHaveLength(started);
-      }
-    } finally {
-      vi.restoreAllMocks();
-    }
-  });
-
   it("未捕获的异常只取写明原因的一行，不取末尾的堆栈；没有这样的行时取末尾", async () => {
-    const stack = "    at Command._parseCommand (/opt/maestro-flow/node_modules/commander/lib/command.js:1:27)\n".repeat(20);
-    await writeFile(at("stderr"), `file:///opt/context.js:337\n            throw new Error(text);\n\nError: Duplicate repository identity\n${stack}\nNode.js v22\n`);
-    const runner = createMaestroRunner({ maestroPath: await fakeMaestro(`cat "$DIR/stderr" >&2; exit 1`) });
-    expect((await runner.run(LIST, { cwd: dir })).message).toBe("maestro workspace list 失败（退出码 1）：Error: Duplicate repository identity");
+    const stack = "    at Command._parseCommand (/opt/evolve/node_modules/commander/lib/command.js:1:27)\n".repeat(20);
+    await writeFile(at("stderr"), `file:///opt/context.js:337\n            throw new Error(text);\n\nError: Unsupported schema\n${stack}\nNode.js v22\n`);
+    const runner = createEvolveRunner({ evolvePath: await fakeEvolve(`cat "$DIR/stderr" >&2; exit 1`) });
+    expect((await runner.run(changes(), { cwd: dir })).message).toBe("evolve kb changes 失败（退出码 1）：Error: Unsupported schema");
     await writeFile(at("stderr"), `${"x".repeat(600)}末尾\n`);
-    expect((await runner.run(LIST, { cwd: dir })).message).toBe(`maestro workspace list 失败（退出码 1）：${"x".repeat(498)}末尾`);
+    expect((await runner.run(changes(), { cwd: dir })).message).toBe(`evolve kb changes 失败（退出码 1）：${"x".repeat(498)}末尾`);
   });
 
-  it("spawn 直接抛错时返回 ok: false，不抛出；available 的这次失败也只保留 30 秒", async () => {
-    await symlink(at("maestro"), at("maestro"));
-    const looped = createMaestroRunner({ maestroPath: at("maestro") });
-    const notDirectory = createMaestroRunner({ maestroPath: path.join(process.execPath, "maestro") });
-    expect(await looped.run(LIST, { cwd: dir })).toMatchObject({ ok: false, code: null, timedOut: false, message: expect.stringMatching(/^maestro workspace list 无法启动：.*ELOOP/) });
-    expect(await notDirectory.run(LIST, { cwd: dir })).toMatchObject({ ok: false, message: expect.stringContaining("ENOTDIR") });
-    expect(await looped.available()).toEqual({ ok: false, message: expect.stringContaining("ELOOP") });
-
-    await rm(at("maestro"));
-    const runner = createMaestroRunner({ maestroPath: await fakeMaestro("exit 0") });
-    const tooLong = await runner.run([...STAGE.slice(0, -1), "长".repeat(100_000)], { cwd: dir });
-    expect(tooLong).toMatchObject({ ok: false, code: null, message: expect.stringMatching(/^maestro knowledge stage 无法启动：.*E2BIG/) });
-    const now = Date.now();
-    vi.spyOn(Date, "now").mockReturnValue(now + 31_000);
-    try {
-      expect(await looped.available()).toEqual({ ok: true });
-    } finally {
-      vi.restoreAllMocks();
-    }
+  it("spawn 直接抛错时返回 ok: false，不抛出", async () => {
+    await symlink(at("evolve"), at("evolve"));
+    const looped = createEvolveRunner({ evolvePath: at("evolve") });
+    const notDirectory = createEvolveRunner({ evolvePath: path.join(process.execPath, "evolve") });
+    expect(await looped.run(changes(), { cwd: dir })).toMatchObject({ ok: false, code: null, timedOut: false, message: expect.stringMatching(/^evolve kb changes 无法启动：.*ELOOP/) });
+    expect(await notDirectory.run(changes(), { cwd: dir })).toMatchObject({ ok: false, message: expect.stringContaining("ENOTDIR") });
+    await rm(at("evolve"));
+    const runner = createEvolveRunner({ evolvePath: await fakeEvolve("exit 0") });
+    expect(await runner.run(changes(`/${"长".repeat(100_000)}`), { cwd: dir }))
+      .toMatchObject({ ok: false, code: null, message: expect.stringMatching(/^evolve kb changes 无法启动：.*E2BIG/) });
   });
 
   it("Windows 上不启动进程", async () => {
-    const runner = createMaestroRunner({ maestroPath: await fakeMaestro("exit 0"), platform: "win32" });
-    const message = "Windows 上暂不支持对接 Maestro";
-    expect(await runner.available()).toEqual({ ok: false, message });
-    expect(await runner.run(LIST, { cwd: dir })).toMatchObject({ ok: false, code: null, message });
+    const runner = createEvolveRunner({ evolvePath: await fakeEvolve("exit 0"), platform: "win32" });
+    expect(await runner.run(changes(), { cwd: dir })).toMatchObject({ ok: false, code: null, message: "Windows 上暂不支持对接 Evolve" });
     expect(await lines("calls")).toEqual([]);
   });
 });

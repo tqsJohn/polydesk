@@ -9,14 +9,13 @@ import { MAX_EXPAND_DESKS } from "../../shared/limits";
 import type { BlockedReason, expandPoolRpc, JobStep, RepoConfig } from "../../shared/rpc";
 import { createBackup } from "../backup";
 import { utcStamp } from "../data-dir";
-import { copyIgnoredFile, detachStaleMount, overwriteTemplate, syncTemplate } from "../desk-files";
-import { deskContext, fetchBeforeJob, guardWrite, runForEach } from "../desk-ops";
-import { OPERATION_NAMES, readDeskMounts } from "../health";
-import { adapterFor } from "../knowledge-adapter";
+import { copyIgnoredFile, detachStaleMount, lstatOrNull, overwriteTemplate, syncTemplate } from "../desk-files";
+import { copyWiki, deskContext, fetchBeforeJob, guardWrite, runForEach } from "../desk-ops";
+import { busyText, readDeskMounts } from "../health";
 import { deskKey } from "../locks";
 import { findAlias } from "../safety";
 import type {
-  DeskLease, DeskLockHolder, DeskRecord, JobControl, MountState, PaseoApi, PoolConfig, RegistryFile, ServerDeps,
+  DeskLease, DeskRecord, JobControl, MountState, PaseoApi, PoolConfig, RegistryFile, ServerDeps,
 } from "../types";
 import { assertCopyIgnoredPath, InputError } from "../validate";
 import { discoverRepos } from "./register";
@@ -69,8 +68,6 @@ function planDesks(pool: PoolConfig, startIndex: number, endIndex: number): { pl
   }
   return { plans, rejected };
 }
-
-const busyText = ({ operation }: DeskLockHolder): string => `工作区正在执行「${OPERATION_NAMES[operation]}」，结束后重试即可`;
 
 /** 整个函数不得有 await：并发的相同请求要看到带 jobId 的占用者，才会返回同一个 job。 */
 function startExpand(deps: ServerDeps, input: ExpandInput, { added, warnings }: NewRepos): { jobId: string } {
@@ -151,8 +148,6 @@ interface ExpandRun {
   stamp: string;
   syncTemplates: boolean;
   forceOverwrite: boolean;
-  /** maestro 找不到或超时的原因。记下之后，本次 job 的其余书桌不再逐张等待。 */
-  maestroIssue?: string;
 }
 interface DeskBlock { blockedReason: BlockedReason; message: string }
 
@@ -221,7 +216,7 @@ function rejectDesk({ job, pool }: ExpandRun, { name: desk }: DeskPlan, block: D
   job.addDeskStep({ desk, status: "failed", ...block });
 }
 
-/** 返回是否新建、补全或新链接了知识，且已经可以使用：这样的要建立代码索引。 */
+/** 返回是否已经可以使用，并且要建立代码索引：新建、补全了的，或还没有索引的。 */
 async function buildDesk(run: ExpandRun, plan: DeskPlan): Promise<boolean> {
   const { deps, job, pool } = run;
   const isNew = plan.record === null;
@@ -257,8 +252,8 @@ async function buildDesk(run: ExpandRun, plan: DeskPlan): Promise<boolean> {
 
   if (run.syncTemplates) await copyTemplates(run, plan);
   await copyLocalFiles(run, plan, mounted);
-  const { isReady, isLinked } = await finishDesk(run, plan, mounted);
-  return isReady && (isMissing || isLinked || plan.record?.state === "creating");
+  if (!(await finishDesk(run, plan, mounted))) return false;
+  return isMissing || plan.record?.state === "creating" || (await lstatOrNull(path.join(plan.path, ".codegraph"))) === null;
 }
 
 // ---- 挂载 ----
@@ -357,8 +352,8 @@ async function saveRegisteredHead({ deps, stamp }: ExpandRun, plan: DeskPlan, ma
   return saved.ok ? null : `无法保存 worktree 记录中的提交，未清理该记录：${saved.message}`;
 }
 
-/** 全部子仓都已挂载才把 creating 改为 ready。模板与本地配置失败不影响 state。isLinked 表示这一次新建了知识链接。 */
-async function finishDesk(run: ExpandRun, plan: DeskPlan, mounted: readonly string[]): Promise<{ isReady: boolean; isLinked: boolean }> {
+/** 全部子仓都已挂载才把 creating 改为 ready，返回是否为 ready。模板、本地配置与 Wiki 失败不影响 state。 */
+async function finishDesk(run: ExpandRun, plan: DeskPlan, mounted: readonly string[]): Promise<boolean> {
   const { deps, pool } = run;
   const note = noteOn(run, plan);
   const { mounts, problems } = await readMounts(run, plan);
@@ -366,44 +361,18 @@ async function finishDesk(run: ExpandRun, plan: DeskPlan, mounted: readonly stri
   if (unready.length > 0) {
     // 没有挂载成功的仓已在自己的 step 中说明，这里只补上挂载之后才出现的问题
     for (const { repo, message } of unready.filter((item) => mounted.includes(item.repo))) note("failed", `${repo} 创建后的复查未通过：${message}`);
-    return { isReady: false, isLinked: false };
+    return false;
   }
-  // 先于 ready：书桌第一次搜索之前建立的链接才会立即生效。已是 ready 的书桌也执行，用来补链接
-  const isLinked = await linkKnowledge(run, plan);
-  if (findDesk(findPool(deps.registry.read(), pool.id).desks, plan).state !== "creating") return { isReady: true, isLinked };
+  // 已是 ready 的书桌也执行，用来补上启用 Evolve 之前建的
+  await copyWiki(deps, run.job, { poolId: pool.id, desk: plan.name, reportsMissing: true });
+  if (findDesk(findPool(deps.registry.read(), pool.id).desks, plan).state !== "creating") return true;
   try {
     await deps.registry.mutate((draft) => {
       findDesk(findPool(draft, pool.id).desks, plan).state = "ready";
     });
-    return { isReady: true, isLinked };
+    return true;
   } catch (error) {
     note("failed", `所有仓库已创建，但保存插件数据失败，仍显示为不完整；重试即可。原因：${errorText(error)}`);
-    return { isReady: false, isLinked };
-  }
-}
-
-/** 任何失败都只写说明，书桌照常进入 ready。返回是否新建了链接。 */
-async function linkKnowledge(run: ExpandRun, plan: DeskPlan): Promise<boolean> {
-  const { deps } = run;
-  const note = noteOn(run, plan);
-  try {
-    const pool = findPool(deps.registry.read(), run.pool.id);
-    const adapter = adapterFor(deps, pool);
-    if (adapter === null) return false;
-    if (run.maestroIssue !== undefined) {
-      note("skipped", `未链接知识：${run.maestroIssue}。本次不再重试，请稍后对该编号执行一次「新建工作区」`);
-      return false;
-    }
-    // 排队执行，避免两个 job 同时初始化主书桌
-    const { warnings, added, unusable } = await deps.poolQueue.run(`knowledge:${pool.id}`, () => adapter.setupDesk({
-      mainDeskPath: path.join(pool.rootDir, pool.mainDeskName), deskPath: plan.path, sources: pool.knowledgeSources ?? [],
-    }));
-    run.maestroIssue = unusable;
-    if (added.length > 0) note("done", `已链接知识：${added.join("、")}`);
-    for (const message of warnings) note("skipped", message);
-    return added.length > 0;
-  } catch (error) {
-    note("skipped", `未链接知识：${errorText(error)}`);
     return false;
   }
 }

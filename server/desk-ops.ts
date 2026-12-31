@@ -18,12 +18,13 @@
 // 例外：expand 与 register-workspaces 涉及多张书桌，先 guardWrite，再逐张判断是否忙。
 import path from "node:path";
 import type { BlockedReason, RepoConfig } from "../shared/rpc";
-import { localTimeText } from "./data-dir";
+import { localTimeText, utcStamp } from "./data-dir";
 import { deskKey } from "./locks";
 import { readOwner } from "./owner";
 import { comparePath } from "./paths";
 import type { DeskContext, DeskLockHolder, DeskOperation, DeskRecord, FetchTarget, JobControl, PoolConfig, ServerDeps } from "./types";
 import { InputError } from "./validate";
+import { syncWiki } from "./wiki";
 
 const FETCH_LIMIT = 3;
 
@@ -122,14 +123,39 @@ export async function runForEach<T, R>(items: readonly T[], limit: number, task:
 
 /**
  * 切换代码前先停止该工作区的索引：它会因文件消失而失败，建出来的也是旧代码。
- * 切换失败时也要重新排队：可能已切换了一部分仓，被停止的那一次也没有完成。
+ * 切换失败时也要重新排队：可能已切换了一部分仓，被停止的那一次也没有完成。顺手换上主书桌最新的 Wiki。
  */
-export async function switchWithReindex<T>(deps: ServerDeps, { pool, desk, deskKey: key }: DeskContext, switchRepos: () => Promise<T>): Promise<T> {
+export async function switchWithReindex<T>(deps: ServerDeps, job: JobControl, { pool, desk, deskKey: key }: DeskContext, switchRepos: () => Promise<T>): Promise<T> {
   await deps.codeIndex.cancel(key, "工作区要切换代码，已停止，切换后重新建立");
   try {
     return await switchRepos();
   } finally {
+    await copyWiki(deps, job, { poolId: pool.id, desk: desk.name });
     await deps.codeIndex.request(pool.id, [desk.name]);
+  }
+}
+
+// ---- Wiki ----
+
+export const wikiPaths = (deps: ServerDeps, pool: PoolConfig, desk: string): { mainDesk: string; deskPath: string; quarantinePath: string } => ({
+  mainDesk: path.join(pool.rootDir, pool.mainDeskName),
+  deskPath: path.join(pool.rootDir, desk),
+  quarantinePath: path.join(pool.rootDir, ".polydesk-quarantine", `${desk}-wiki-${utcStamp(deps.now())}`),
+});
+
+/**
+ * 在 job 中把主书桌的 Wiki 复制过来，须持有书桌锁。任何失败都只写说明，不影响发起它的操作。
+ * 主书桌还没有 Wiki 时，只有 reportsMissing 才说明：每次重置都提示没有意义，面板中一直写着。
+ */
+export async function copyWiki(deps: ServerDeps, job: JobControl, { poolId, desk, reportsMissing = false }: { poolId: string; desk: string; reportsMissing?: boolean }): Promise<void> {
+  const pool = deps.registry.read().pools.find(({ id }) => id === poolId); // 按当时的设置
+  if (pool?.knowledgeEngine !== "evolve" || desk === pool.mainDeskName) return;
+  try {
+    const { result, message, isNotice } = await syncWiki(wikiPaths(deps, pool, desk));
+    if (result === "same" || (result === "missing" && !reportsMissing)) return;
+    job.addDeskStep({ desk, status: result === "synced" && !isNotice ? "done" : "skipped", message });
+  } catch (error) {
+    job.addDeskStep({ desk, status: "skipped", message: `未同步主工作区的 Wiki：${error instanceof Error ? error.message : String(error)}` });
   }
 }
 

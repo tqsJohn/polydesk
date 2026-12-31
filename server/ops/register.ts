@@ -5,7 +5,7 @@ import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type {
-  BlockedReason, DiscoveredRepo, KnowledgeSource, registerPoolRpc, RepoConfig, takeoverPoolRpc, unregisterPoolRpc,
+  BlockedReason, DiscoveredRepo, registerPoolRpc, RepoConfig, takeoverPoolRpc, unregisterPoolRpc,
 } from "../../shared/rpc";
 import { fetchWarnings } from "../git/fetch";
 import { deskKey } from "../locks";
@@ -14,7 +14,7 @@ import { comparePath } from "../paths";
 import { DEFAULT_CACHE_DIR_NAMES, DEFAULT_SYNC_FILES } from "../registry";
 import type { Checked, DeskLease, DeskLockHolder, OwnerState, PaseoApi, PoolConfig, RegistryFile, ServerDeps } from "../types";
 import {
-  assertCacheDirName, assertCopyIgnoredPath, assertDeskNamePart, assertKnowledgeSourceName, assertRelativePath, assertSyncFile,
+  assertCacheDirName, assertCopyIgnoredPath, assertDeskNamePart, assertRelativePath, assertSyncFile,
   assertSyncFileLocations, InputError, reject,
 } from "../validate";
 import { summarizePool } from "./list";
@@ -162,64 +162,16 @@ async function describeRepo(
   };
 }
 
-// ---- 知识来源 ----
+// ---- 知识 ----
 
-/** 只用来提示，所以读取失败（如 symlink 成环、无权限）也当作没有，不能让已经写入的注册与设置报错。 */
-const hasWorkflow = (directory: string): Promise<boolean> => isDirectory(path.join(directory, ".workflow")).catch(() => false);
+/** 只用来提示，所以读取失败也当作没有，不能让已经写入的注册与设置报错。 */
+const hasWiki = (directory: string): Promise<boolean> => isDirectory(path.join(directory, "wiki")).catch(() => false);
 
-/** 返回规范化后的来源；不通过时抛 InputError。desks 是本系统的全部书桌目录，主书桌已有自己的链接，分身书桌的经验由收集流程处理。 */
-async function checkSources(sources: readonly KnowledgeSource[], desks: readonly string[]): Promise<{ sources: KnowledgeSource[]; warnings: string[] }> {
-  const checked: KnowledgeSource[] = [];
-  const warnings: string[] = [];
-  const isSame = async (name: string, left: string, right: string): Promise<boolean> => {
-    const relation = await comparePath(left, right);
-    if (!relation.ok) throw new InputError(`无法检查知识来源 ${name} 的目录：${relation.message}`);
-    return relation.value === "equal";
-  };
-  for (const { name, path: input } of sources) {
-    if (!path.isAbsolute(input)) throw new InputError(`知识来源 ${name} 的目录必须是绝对路径：${input}`);
-    const target = path.resolve(input);
-    if (!(await isDirectory(target))) throw new InputError(`知识来源 ${name} 的目录不存在：${target}`);
-    for (const desk of desks) {
-      if (await isSame(name, desk, target)) throw new InputError(`知识来源 ${name} 是本项目的工作区：${target}`);
-    }
-    for (const other of checked) {
-      if (await isSame(name, other.path, target)) throw new InputError(`知识来源 ${name} 与 ${other.name} 是同一个目录`);
-    }
-    checked.push({ name, path: target });
-    if (!(await hasWorkflow(target))) warnings.push(`知识来源 ${name} 的目录中没有 .workflow/ 或无法读取，在其中初始化 Maestro 之前不能链接`);
-  }
-  return { sources: checked, warnings };
-}
-
-type KnowledgeSettings = Pick<PoolConfig, "knowledgeEngine" | "knowledgeSources">;
-
-/**
- * 链接只在建桌或重跑扩容时建立，插件不删除它们，所以改动对已有书桌的影响要告诉用户。换了目录的来源既算移除，也算新增；
- * 只改名称的要先去掉旧链接：同一个目录不能用两个名称链接，否则书桌中的 maestro 搜索会失败。
- */
-function linkWarnings(before: KnowledgeSettings, { knowledgeEngine, knowledgeSources = [], mainDeskName, desks }: PoolConfig): string[] {
+/** 启用之后，已有书桌要同步一次才有主书桌的 Wiki；之后新建与切换代码时会自动同步。 */
+function wikiWarnings(before: PoolConfig | undefined, { knowledgeEngine, mainDeskName, desks }: PoolConfig): string[] {
   const names = desks.map(({ name }) => name).filter((name) => name !== mainDeskName);
-  if (names.length === 0) return [];
-  const missingIn = (list: readonly KnowledgeSource[] = []) => (source: KnowledgeSource): boolean =>
-    !list.some((item) => item.name === source.name && item.path === source.path);
-  const removed = (before.knowledgeSources ?? []).filter(missingIn(knowledgeSources));
-  const added = knowledgeSources.filter(missingIn(before.knowledgeSources));
-  const isEnabled = knowledgeEngine === "maestro";
-  const renamedTo = (source: KnowledgeSource): string | undefined => (isEnabled ? added.find((item) => item.path === source.path)?.name : undefined);
-  const isRenamed = ({ path: target }: KnowledgeSource): boolean => removed.some((item) => item.path === target);
-  const needsLink = isEnabled && (before.knowledgeEngine !== "maestro" || added.some((source) => !isRenamed(source)));
-  const desksText = `已有工作区（${names.join("、")}）`;
-  return [
-    ...removed.map((source) => {
-      const unlink = `maestro workspace unlink ${source.name}`;
-      const next = renamedTo(source);
-      return next === undefined
-        ? `已有工作区上的链接不会自动删除，需要时在该工作区执行 ${unlink}`
-        : `知识来源 ${source.name} 改名为 ${next}：${desksText}要先在工作区中执行 ${unlink}，再对其编号执行一次「新建工作区」，才会按新名称链接`;
-    }),
-    ...(needsLink ? [`${desksText}需要对其编号执行一次「新建工作区」才会链接`] : []),
-  ];
+  if (knowledgeEngine !== "evolve" || before?.knowledgeEngine === "evolve" || names.length === 0) return [];
+  return [`已有工作区（${names.join("、")}）还没有主工作区的 Wiki，请在页面中点「同步 Wiki」`];
 }
 
 // ---- 注册与修改设置 ----
@@ -235,11 +187,6 @@ function assertRegisterInput(input: RegisterInput): void {
   const repoNames = (input.repos ?? []).map(({ name }) => name);
   const repeated = repoNames.find((name, index) => repoNames.indexOf(name) !== index);
   if (repeated !== undefined) throw new InputError(`repos 中的仓库 ${repeated} 重复`);
-  const sourceNames = (input.knowledgeSources ?? []).map(({ name }) => name);
-  sourceNames.forEach((name, index) => {
-    assertKnowledgeSourceName(name);
-    if (sourceNames.indexOf(name) !== index) throw new InputError(`知识来源 ${name} 重复`);
-  });
 }
 
 /** 不能作为 ref 路径段的名称写不了 rescue ref，书桌将无法复位、拆除或新建分支。 */
@@ -300,7 +247,6 @@ function addPool(deps: ServerDeps, input: RegisterInput, rootDir: string, repos:
       copyIgnoredFiles: input.copyIgnoredFiles ?? [],
       cacheDirNames: [...(input.cacheDirNames ?? DEFAULT_CACHE_DIR_NAMES)],
       knowledgeEngine: input.knowledgeEngine,
-      knowledgeSources: input.knowledgeSources,
       desks: [{ index: 1, name: mainDeskName, state: "ready" }],
       createdAt,
       updatedAt: createdAt,
@@ -321,7 +267,6 @@ function updatePool(id: string, input: RegisterInput): (draft: RegistryFile) => 
     pool.cacheDirNames = input.cacheDirNames ?? pool.cacheDirNames;
     pool.deskPrefix = input.deskPrefix ?? pool.deskPrefix;
     pool.knowledgeEngine = input.knowledgeEngine ?? pool.knowledgeEngine;
-    pool.knowledgeSources = input.knowledgeSources ?? pool.knowledgeSources;
     for (const { name, defaultRef } of input.repos ?? []) {
       const saved = pool.repos.find((repo) => repo.name === name);
       if (saved) saved.defaultRef = defaultRef;
@@ -383,10 +328,6 @@ export async function registerPool(
     const repoNames = [...new Set([...discovery.names, ...sources.saved.keys()])];
     for (const value of input.copyIgnoredFiles ?? []) assertCopyIgnoredPath(value, repoNames);
     await assertSyncFileLocations(mainDesk, repoNames, input.syncFiles ?? existing?.syncFiles ?? DEFAULT_SYNC_FILES);
-    const desks = existing?.desks.map(({ name }) => path.join(rootDir, name)) ?? [mainDesk];
-    const checked = input.knowledgeSources && (await checkSources(input.knowledgeSources, desks));
-    const settings = { ...input, knowledgeSources: checked?.sources };
-    warnings.push(...(checked?.warnings ?? []));
 
     // 以上都没有写入任何内容
     if (!existing && needsDefaultRef.length > 0) return { ok: false, discoveredRepos, needsDefaultRef, warnings };
@@ -400,11 +341,11 @@ export async function registerPool(
       if (claimed.created) warnings.unshift("归属文件缺失，已重新创建");
       warnings.push(...fixedFieldWarnings(input, existing));
       poolId = existing.id;
-      await deps.registry.mutate(updatePool(poolId, settings));
+      await deps.registry.mutate(updatePool(poolId, input));
     } else {
       const repos = discoveredRepos.flatMap(({ name, defaultRef }) => (defaultRef === undefined ? [] : [{ name, defaultRef }]));
       try {
-        poolId = await deps.registry.mutate(addPool(deps, settings, rootDir, repos));
+        poolId = await deps.registry.mutate(addPool(deps, input, rootDir, repos));
       } catch (error) {
         // 清理失败不能盖过原来的错误；留下的标记属于本插件，重新注册即可
         if (claimed.created) await removeOwner(rootDir).catch((cleanup: unknown) => console.warn(`无法删除归属文件：${errorText(cleanup)}`));
@@ -412,11 +353,11 @@ export async function registerPool(
       }
     }
     const pool = requirePool(deps, poolId);
-    if (pool.knowledgeEngine !== "maestro") await stopIndexing(deps, pool, "项目已不使用 Maestro，已停止");
-    warnings.push(...linkWarnings(existing ?? {}, pool));
-    const maestroDetected = (pool.knowledgeEngine !== "maestro" && (await hasWorkflow(mainDesk))) || undefined;
+    if (pool.knowledgeEngine !== "evolve") await stopIndexing(deps, pool, "项目已不使用 Evolve，已停止");
+    warnings.push(...wikiWarnings(existing, pool));
+    const wikiDetected = (pool.knowledgeEngine !== "evolve" && (await hasWiki(mainDesk))) || undefined;
     const existed = existing !== undefined || undefined;
-    return { ok: true, pool: await summarizePool(deps, pool, deadline), existed, discoveredRepos, needsDefaultRef, maestroDetected, warnings };
+    return { ok: true, pool: await summarizePool(deps, pool, deadline), existed, discoveredRepos, needsDefaultRef, wikiDetected, warnings };
   });
 }
 

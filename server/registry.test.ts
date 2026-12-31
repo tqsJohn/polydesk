@@ -184,12 +184,21 @@ describe("createRegistry：写入", () => {
     expect(await readSaved()).toEqual({ ...extended, pools: [{ ...extended.pools[0], name: "新名称", updatedAt: NOW }] });
   });
 
-  it.each<[string, object, string]>([
-    ["知识引擎", { knowledgeEngine: "other" }, "pools.0.knowledgeEngine"],
-    ["知识来源", { knowledgeSources: [{ name: "old" }] }, "pools.0.knowledgeSources.0.path"],
-  ])("%s不合法时整个文件不可读，原因含路径", async (_title, fields, issuePath) => {
-    await writeRaw(JSON.stringify({ ...registryFile(), pools: [{ ...pool("pool-1"), ...fields }] }));
-    expect((await load()).error()?.message).toContain(`不符合 schema：${issuePath} `);
+  it("知识引擎不合法时整个文件不可读，原因含路径", async () => {
+    await writeRaw(JSON.stringify({ ...registryFile(), pools: [{ ...pool("pool-1"), knowledgeEngine: "other" }] }));
+    expect((await load()).error()?.message).toContain("不符合 schema：pools.0.knowledgeEngine ");
+  });
+
+  it.each([
+    ["合法", [{ name: "old", path: "/srv/old" }]],
+    ["不合法", "不是数组"],
+  ])("旧版的 maestro 设置能读取，知识来源%s时都原样保留，写回后逐字段不变", async (_title, knowledgeSources) => {
+    const extended = { ...registryFile(), pools: [{ ...pool("pool-1"), knowledgeEngine: "maestro", knowledgeSources }] };
+    await writeRaw(JSON.stringify(extended));
+    const registry = await load();
+    expect(registry.error()).toBeNull();
+    await registry.mutate((draft) => void (draft.pools[0].name = "新名称"));
+    expect(await readSaved()).toEqual({ ...extended, pools: [{ ...extended.pools[0], name: "新名称", updatedAt: NOW }] });
   });
 
   it("T491 并发 20 次 mutate 全部生效", async () => {

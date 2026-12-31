@@ -1,11 +1,11 @@
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { expandPoolRpc, type JobSnapshot, type JobStep, listPoolsRpc, registerPoolRpc, unregisterPoolRpc } from "../../shared/rpc";
-import { createFakeMaestro, type FakeMaestro } from "../../test/support/fake-maestro";
+import { createFakeEvolve, type FakeEvolve, writeWiki } from "../../test/support/fake-evolve";
 import { createHarness, type Harness } from "../../test/support/harness";
 import { deskKey } from "../locks";
 import type { DeskRecord, WorktreeEntry } from "../types";
@@ -788,135 +788,75 @@ describe("fetch 与主干", () => {
   });
 });
 
-describe("链接知识", () => {
+describe("知识与代码索引", () => {
   let tools: string;
-  let fake: FakeMaestro;
-  const workflow = (desk: string): string => harness.deskPath(`${desk}/.workflow`);
+  let fake: FakeEvolve;
+  const wiki = (desk: string): string => harness.deskPath(`${desk}/wiki`);
+  const SYNCED = "已同步主工作区的 Wiki";
 
   beforeEach(async () => {
     tools = await mkdtemp(path.join(os.tmpdir(), "polydesk-tools-"));
-    fake = await createFakeMaestro(tools);
-    await use({ maestroPath: fake.path });
+    fake = await createFakeEvolve(tools);
+    await harness.cleanup();
+    harness = await createHarness({ evolvePath: fake.path });
+    await writeWiki(harness.fixture.mainDesk, { "a.md": "规则" });
   });
   afterEach(() => rm(tools, { recursive: true, force: true }));
 
-  /** 换一个环境，主书桌已初始化 Maestro。 */
-  async function use(options: Parameters<typeof createHarness>[0]): Promise<void> {
-    await harness.cleanup();
-    harness = await createHarness(options);
-    await mkdir(workflow("work1"));
-  }
-  const register = (settings: Pick<RpcInput<typeof registerPoolRpc>, "knowledgeEngine" | "knowledgeSources"> = { knowledgeEngine: "maestro" }) =>
+  const register = (settings: Pick<RpcInput<typeof registerPoolRpc>, "knowledgeEngine"> = { knowledgeEngine: "evolve" }) =>
     harness.call(registerPoolRpc, { name: "测试系统", rootDir: harness.fixture.rootDir, ...settings });
-  const linkCalls = async (): Promise<string[][]> => (await fake.calls()).map(({ args }) => args).filter((args) => args[1] === "link");
 
-  it.each([undefined, "none"] as const)("N-02 引擎为 %s 时不启动任何 maestro 进程，书桌中没有 .workflow", async (knowledgeEngine) => {
+  it.each([undefined, "none"] as const)("N-02 引擎为 %s 时不启动 evolve，书桌中没有 wiki/", async (knowledgeEngine) => {
     await register({ knowledgeEngine });
-    const snapshot = await run(2, 2);
-    expect(snapshot.status).toBe("succeeded");
-    expect(await fake.calls()).toEqual([]);
-    expect(harness.maestroCalls()).toEqual([]);
-    expect(existsSync(workflow("work2"))).toBe(false);
+    expect(await run(2, 2)).toMatchObject({ status: "succeeded" });
+    expect(harness.evolveCalls()).toEqual([]);
+    expect(await readdir(harness.deskPath("work2"))).toEqual(REPOS);
   });
 
-  it("N-02 每张新书桌链接主书桌与来源，执行 link 时书桌仍为 creating，还没有注册 Workspace", async () => {
-    const old = path.join(tools, "old");
-    await mkdir(path.join(old, ".workflow"), { recursive: true });
-    await register({ knowledgeEngine: "maestro", knowledgeSources: [{ name: "old", path: old }] });
-    const { maestro } = harness.deps;
+  it("N-02 每张新书桌得到主书桌 Wiki 的真实副本，复制时书桌仍为 creating，还没有注册 Workspace", async () => {
+    await register();
     const seen: unknown[] = [];
-    harness.deps.maestro = {
-      ...maestro,
-      run(args, options) {
-        if (args[1] === "link") seen.push(savedDesk(path.basename(options.cwd))?.state, harness.paseo.calls.some(({ method }) => method === "workspaces.create"));
-        return maestro.run(args, options);
-      },
-    };
+    const { mutate } = harness.deps.registry;
+    harness.deps.registry.mutate = (change) => mutate((draft) => {
+      const before = draft.pools[0].desks.map(({ state }) => state);
+      const result = change(draft);
+      for (const [index, { name, state }] of draft.pools[0].desks.entries()) {
+        if (before[index] === "creating" && state === "ready") {
+          seen.push([name, existsSync(path.join(wiki(name), "entries", "a.md")), harness.paseo.calls.some(({ method }) => method === "workspaces.create")]);
+        }
+      }
+      return result;
+    });
     const snapshot = await run(2, 3);
     expect(snapshot.status).toBe("succeeded");
-    expect(seen).toEqual(Array.from({ length: 4 }, () => ["creating", false]).flat());
+    expect(seen).toEqual([["work2", true, false], ["work3", true, false]]);
     for (const desk of ["work2", "work3"]) {
-      expect(deskSteps(snapshot, desk)).toContainEqual({ desk, status: "done", message: "已链接知识：main、old" });
+      expect(deskSteps(snapshot, desk)).toContainEqual({ desk, status: "done", message: SYNCED });
+      expect((await lstat(wiki(desk))).isDirectory()).toBe(true);
+      expect(await readFile(path.join(wiki(desk), "entries", "a.md"), "utf8")).toBe("规则");
       expect(savedDesk(desk)?.state).toBe("ready");
     }
   });
 
-  it.each<[string, string, () => Promise<void>]>([
-    ["不存在", "找不到 maestro", () => use({})],
-    ["退出码为 1", "模拟失败", () => fake.fail("", "exit1")],
-    ["挂起", "超时", async () => {
-      await use({ maestroPath: fake.path, maestroTimeoutMs: 300 });
-      await fake.fail("", "hang");
-    }],
-  ])("N-02 maestro %s时 job 仍成功，书桌进入 ready，说明为 skipped", async (_title, reason, prepare) => {
+  it.each<[string, string, () => Promise<unknown>]>([
+    ["还没有 wiki/", "主工作区还没有 wiki/", () => rename(wiki("work1"), path.join(tools, "wiki"))],
+    ["的 wiki/ 中有 symlink", "有 symlink 或特殊文件，未同步：entries/link.md", () => symlink("a.md", path.join(wiki("work1"), "entries", "link.md"))],
+  ])("N-02 主书桌%s时 job 仍成功，书桌进入 ready，说明为 skipped", async (_title, reason, prepare) => {
     await prepare();
     await register();
     const snapshot = await run(2, 2);
     expect(snapshot.status).toBe("succeeded");
     expect(savedDesk("work2")?.state).toBe("ready");
-    expect(deskSteps(snapshot, "work2")).toContainEqual({ desk: "work2", status: "skipped", message: expect.stringMatching(new RegExp(`^未链接知识：.*${reason}`)) });
-  });
-
-  it("maestro 超时一次之后，同一个 job 的其余书桌不再等待，写明稍后重跑；下一个 job 重新尝试", async () => {
-    await use({ maestroPath: fake.path, maestroTimeoutMs: 2_000 });
-    await fake.fail("identity init", "hang");
-    await register();
-    const attempts = async (): Promise<number> => (await fake.calls()).filter(({ args }) => args[1] === "identity").length;
-    const snapshot = await run(2, 4);
-    expect(snapshot.status).toBe("succeeded");
-    expect(await attempts()).toBe(1);
-    const message = "未链接知识：maestro workspace identity 超时。本次不再重试，请稍后对该编号执行一次「新建工作区」";
-    for (const desk of ["work3", "work4"]) {
-      expect(deskSteps(snapshot, desk)).toContainEqual({ desk, status: "skipped", message });
-      expect(savedDesk(desk)?.state).toBe("ready");
-    }
-    await run(2, 2);
-    expect(await attempts()).toBe(2);
-  });
-
-  it("链接知识抛错时 job 仍成功，书桌进入 ready", async () => {
-    await register();
-    const { poolQueue } = harness.deps;
-    harness.deps.poolQueue = {
-      ...poolQueue,
-      run: (key, fn) => (key.startsWith("knowledge:") ? Promise.reject(new Error("模拟队列出错")) : poolQueue.run(key, fn)),
-    };
-    const snapshot = await run(2, 2);
-    expect(snapshot.status).toBe("succeeded");
-    expect(savedDesk("work2")?.state).toBe("ready");
-    expect(deskSteps(snapshot, "work2")).toContainEqual({ desk: "work2", status: "skipped", message: "未链接知识：模拟队列出错" });
-  });
-
-  it("两个 job 的链接排队执行，不会同时初始化主书桌", async () => {
-    await register();
-    const { maestro } = harness.deps;
-    const visited: string[] = [];
-    harness.deps.maestro = {
-      ...maestro,
-      async run(args, options) {
-        if (args[0] === "kg") return maestro.run(args, options); // 建立代码索引不排在其中
-        visited.push(path.basename(options.cwd));
-        if (visited.length === 1) {
-          // 等另一个 job 也走到这一步
-          const mounted = ["work2", "work3"].flatMap((desk) => savedPool().repos.map(({ name }) => harness.deskPath(`${desk}/${name}/.git`)));
-          await vi.waitFor(() => expect(mounted.every((file) => existsSync(file))).toBe(true), 20_000);
-          await harness.waitGitIdle();
-        }
-        return maestro.run(args, options);
-      },
-    };
-    const snapshots = await Promise.all([run(2, 2), run(3, 3)]);
-    expect(snapshots.map(({ status }) => status)).toEqual(["succeeded", "succeeded"]);
-    const [first, second] = visited[1] === "work2" ? ["work2", "work3"] : ["work3", "work2"];
-    expect(visited).toEqual(["work1", first, first, first, "work1", second, second, second]);
+    expect(deskSteps(snapshot, "work2")).toContainEqual({ desk: "work2", status: "skipped", message: expect.stringContaining(reason) });
+    expect(existsSync(wiki("work2"))).toBe(false);
   });
 
   const indexJobs = (): JobSnapshot[] => harness.deps.jobs.running(savedPool().id).flatMap((id) => harness.deps.jobs.get(id) ?? []).filter(({ kind }) => kind === "index");
-  const synced = async (): Promise<string[]> => (await fake.calls()).filter(({ args }) => args[0] === "kg").map(({ cwd }) => path.basename(cwd));
+  const synced = async (): Promise<string[]> => (await fake.calls()).filter(({ args }) => args[0] === "code").map(({ cwd }) => path.basename(cwd));
 
   it("建好之后在后台建立代码索引，几张书桌合成一个 job，不占书桌锁", async () => {
     await register();
-    await fake.fail("kg sync", "hang");
+    await fake.fail("code sync", "hang");
     const snapshot = await run(2, 3);
     expect(snapshot).toMatchObject({ kind: "expand", status: "succeeded" });
     expect(indexJobs().map(({ steps }) => steps.map(({ desk }) => desk))).toEqual([["work2", "work3"]]);
@@ -930,7 +870,6 @@ describe("链接知识", () => {
     await run(2, 2);
     await harness.waitIndex();
     expect(await synced()).toEqual(["work2"]);
-    expect(existsSync(harness.deskPath("work2/.maestroignore"))).toBe(false);
     await run(2, 2);
     await harness.waitIndex();
     expect(await synced()).toEqual(["work2"]);
@@ -940,31 +879,30 @@ describe("链接知识", () => {
     expect(await synced()).toEqual(["work2", "work2"]);
   });
 
-  it("已是 ready 的书桌重跑扩容时补上链接，再跑一次不重复", async () => {
+  it("启用之前建的书桌重跑新建时补上 Wiki 与索引，再跑一次不重复", async () => {
     await register({});
     await run(2, 2);
-    const output = await register();
-    expect(output.warnings).toEqual(["已有工作区（work2）需要对其编号执行一次「新建工作区」才会链接"]);
-    const snapshot = await run(2, 2);
-    expect(deskSteps(snapshot, "work2")).toContainEqual({ desk: "work2", status: "done", message: "已链接知识：main" });
+    await register();
+    expect(deskSteps(await run(2, 2), "work2")).toContainEqual({ desk: "work2", status: "done", message: SYNCED });
     await harness.waitIndex();
-    expect(await synced()).toEqual(["work2"]); // 第一次链接后才有 .workflow
+    expect(await synced()).toEqual(["work2"]);
     const again = await run(2, 2);
     await harness.waitIndex();
     expect(await synced()).toEqual(["work2"]);
-    expect(deskSteps(again, "work2").map(({ message }) => message)).not.toContainEqual(expect.stringContaining("知识"));
-    expect(await linkCalls()).toHaveLength(1);
+    expect(deskSteps(again, "work2").map(({ message }) => message)).not.toContainEqual(expect.stringContaining("Wiki"));
   });
 
-  it("有子仓没有挂载成功时不链接，续做时才链接", async () => {
+  it("有子仓没有挂载成功时不复制，也不建立索引，续做时才执行", async () => {
     await register();
     let shouldFail = true;
     harness.onGit(isWorktree("add"), async ({ cwd }) => (shouldFail && cwd === harness.fixture.mainRepo("frontend") ? "fail" : undefined));
     await expect(run(2, 2)).resolves.toMatchObject({ status: "failed" });
     expect(savedDesk("work2")?.state).toBe("creating");
-    expect(await fake.calls()).toEqual([]);
+    await harness.waitIndex();
+    expect([existsSync(wiki("work2")), await synced()]).toEqual([false, []]);
     shouldFail = false;
     await expect(run(2, 2)).resolves.toMatchObject({ status: "succeeded" });
-    expect(await linkCalls()).toHaveLength(1);
+    await harness.waitIndex();
+    expect([existsSync(wiki("work2")), await synced()]).toEqual([true, ["work2"]]);
   });
 });

@@ -11,12 +11,14 @@ export const OPERATION_NAMES: Record<DeskOperation, string> = {
   "start-task": "新建分支",
   reset: "重置",
   remove: "删除",
-  collect: "收集知识",
   index: "建立代码索引",
   "open-branch": "打开已有分支",
   "register-workspaces": "恢复工作区",
   unregister: "移除项目",
+  "sync-wiki": "同步 Wiki",
 };
+
+export const busyText = ({ operation }: DeskLockHolder): string => `工作区正在执行「${OPERATION_NAMES[operation]}」，结束后重试即可`;
 
 /** 每个主仓只列一次 worktree 登记，供全部书桌使用；列不出时该仓在全部分身书桌上都是检查失败。 */
 export async function readDeskMounts(

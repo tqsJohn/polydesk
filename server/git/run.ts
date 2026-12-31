@@ -8,7 +8,7 @@ import path from "node:path";
 import type { Readable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import type {
-  BeforeStart, Done, GitCommandClass, GitResult, GitRunner, GitRunOptions, MaestroResult, MaestroRunner,
+  BeforeStart, Done, EvolveResult, EvolveRunner, GitCommandClass, GitResult, GitRunner, GitRunOptions,
 } from "../types";
 
 /** 附加在每条命令上。最后一项让 git worktree remove 自己的检查不受用户的 status.showUntrackedFiles=no 影响。 */
@@ -454,75 +454,34 @@ export function createGitRunner(options: {
   };
 }
 
-// ---- maestro ----
+// ---- evolve ----
 
-const MAESTRO_TIMEOUT_MS = 15_000;
-/** 建立代码索引。中等大小的项目约 30～40 秒，留足余量。 */
-const KG_SYNC_TIMEOUT_MS = 600_000;
-/** 命令挂起时，一次建多张书桌不必逐张等到超时；之后安装或修好 maestro 也能很快被发现。 */
-const MAESTRO_RETRY_MS = 30_000;
-/** 它们会让 maestro 改用别的项目目录，而不是 cwd。 */
-const REMOVED_MAESTRO_ENV: ReadonlySet<string> = new Set(["MAESTRO_PROJECT_ROOT", "MAESTRO_ROOT"]);
+const EVOLVE_TIMEOUT_MS = 15_000;
+/** 建立代码索引。1160 个文件首次约 20 秒，留足余量。 */
+const CODE_SYNC_TIMEOUT_MS = 600_000;
 
-type ArgRule = string | RegExp | ((arg: string) => boolean);
-
-const INBOX_ID = /^polydesk-inbox(-auto)?(-[2-9]|-[1-9][0-9]+)?$/;
-const SESSION_ID = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
-const EVIDENCE = /^\.workflow\/polydesk-inbox\/[0-9a-f]{64}\.md$/;
-const isSourceName = (arg: string): boolean => /^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(arg) && arg !== "main";
-const isAnyText = (): boolean => true;
-
-/** 参数的个数、顺序与内容都要相符。链接只读，review 不带重算匹配的参数，也没有入库的命令：入库由主书桌的 Agent 在用户确认后执行。 */
-const MAESTRO_SHAPES: ReadonlyArray<readonly ArgRule[]> = [
-  ["--version"],
-  ["workspace", "identity", "init"],
-  ["workspace", "list", "--json"],
-  ["workspace", "link", path.isAbsolute, "--name", "main", "--share", "spec,knowhow,domain"],
-  ["workspace", "link", path.isAbsolute, "--name", isSourceName, "--share", "knowhow,domain"],
-  ["search-daemon", "stop"],
-  ["session", "list", "--json"],
-  ["session", "open", /^[^-]/, "--id", INBOX_ID, "--participant", "polydesk", "--json"],
-  ["knowledge", "review", SESSION_ID, "--json"],
-  ["kg", "sync"],
+/** 参数的个数、顺序与内容都要相符，"<root>" 处必须是绝对路径。只读提案与建立索引：没有写提案与审核的命令，那些由 Agent 与用户自己执行。 */
+const EVOLVE_SHAPES: ReadonlyArray<readonly string[]> = [
+  ["kb", "changes", "--root", "<root>"],
+  ["code", "sync", "--root", "<root>"],
 ];
-const isKgSync = ([command]: readonly string[]): boolean => command === "kg";
-const STAGE_HEAD: readonly ArgRule[] = [
-  "knowledge", "stage", "--session", INBOX_ID, "--content-file", EVIDENCE, "--evidence", isAnyText, "--action", "propose",
-];
-const STAGE_TAIL: readonly ArgRule[] = ["--json", /^(spec|knowhow)$/, "--", isAnyText];
+const isCodeSync = ([command]: readonly string[]): boolean => command === "code";
 
-export class MaestroCommandNotAllowedError extends Error {
+export class EvolveCommandNotAllowedError extends Error {
   constructor(args: readonly string[]) {
-    super(`不允许执行的 maestro 命令：maestro ${args.join(" ")}`);
-    this.name = "MaestroCommandNotAllowedError";
+    super(`不允许执行的 evolve 命令：evolve ${args.join(" ")}`);
+    this.name = "EvolveCommandNotAllowedError";
   }
 }
 
-const matchesShape = (args: readonly string[], shape: readonly ArgRule[]): boolean =>
-  args.length === shape.length && shape.every((rule, index) => {
-    if (typeof rule === "string") return args[index] === rule;
-    return typeof rule === "function" ? rule(args[index]) : rule.test(args[index]);
-  });
+const matchesShape = (args: readonly string[], shape: readonly string[]): boolean =>
+  args.length === shape.length && shape.every((rule, index) => (rule === "<root>" ? path.isAbsolute(args[index]) : args[index] === rule));
 
-/** 分类、类型与关键词可以省略，顺序固定；证据必须就是正文文件的第 1 行。 */
-function isStage(args: readonly string[]): boolean {
-  const rest = args.slice(STAGE_HEAD.length);
-  for (const option of ["--category", "--type", "--keywords"]) if (rest[0] === option) rest.splice(0, 2);
-  return matchesShape(args.slice(0, STAGE_HEAD.length), STAGE_HEAD) && args[7] === `${args[5]}:1` && matchesShape(rest, STAGE_TAIL);
-}
+/** 工作区根目录不是 Git 仓库。外面还有仓库时，索引会改按外层仓库列文件，一个子仓的代码都收不到，所以不让 git 向上找（0.14.1 实测）。 */
+const evolveEnv = (source: NodeJS.ProcessEnv, args: readonly string[], cwd: string): NodeJS.ProcessEnv =>
+  ({ ...withoutGitEnv(source), LC_ALL: "C", ...(isCodeSync(args) ? { GIT_CEILING_DIRECTORIES: path.dirname(cwd) } : {}) });
 
-/**
- * 项目根目录外面还有 Git 仓库时，kg sync 会把索引写到那里，写明项目目录之后又按外层仓库列文件，一个子仓的代码都收不到，
- * 所以同时不让 git 向上找（0.5.91 实测）。
- */
-const kgSyncEnv = (cwd: string): NodeJS.ProcessEnv => ({ MAESTRO_PROJECT_ROOT: cwd, GIT_CEILING_DIRECTORIES: path.dirname(cwd) });
-
-function maestroEnv(source: NodeJS.ProcessEnv, args: readonly string[], cwd: string): NodeJS.ProcessEnv {
-  const kept = Object.entries(withoutGitEnv(source)).filter(([name]) => !REMOVED_MAESTRO_ENV.has(name));
-  return { ...Object.fromEntries(kept), LC_ALL: "C", ...(isKgSync(args) ? kgSyncEnv(cwd) : {}) };
-}
-
-/** 目录不存在时 spawn 也报 ENOENT，会被误认为找不到 maestro。 */
+/** 目录不存在时 spawn 也报 ENOENT，会被误认为找不到 evolve。 */
 async function describeBadCwd(cwd: string): Promise<string | null> {
   try {
     return (await stat(cwd)).isDirectory() ? null : `不是目录：${cwd}`;
@@ -532,10 +491,10 @@ async function describeBadCwd(cwd: string): Promise<string | null> {
   }
 }
 
-function describeMaestroFailure(args: readonly string[], outcome: ProcessOutcome): string {
-  if (outcome.spawnError?.code === "ENOENT") return "Paseo daemon 的 PATH 中找不到 maestro（可能与终端中的 PATH 不同）";
+function describeEvolveFailure(args: readonly string[], outcome: ProcessOutcome): string {
+  if (outcome.spawnError?.code === "ENOENT") return "Paseo daemon 的 PATH 中找不到 evolve（可能与终端中的 PATH 不同）";
   // 只写子命令，参数中的路径与标题可能很长
-  const command = `maestro ${args.slice(0, 2).join(" ")}`;
+  const command = `evolve ${args.slice(0, 2).join(" ")}`;
   if (outcome.spawnError) return `${command} 无法启动：${outcome.spawnError.message}`;
   if (outcome.timedOut) return `${command} 超时`;
   if (outcome.truncated) return `${command} 的输出不完整`;
@@ -547,7 +506,7 @@ function describeMaestroFailure(args: readonly string[], outcome: ProcessOutcome
 }
 
 /** ELOOP、ENOTDIR 与参数过长（E2BIG）等由 spawn 直接抛出，不经 error 事件；这里一并当作无法启动。 */
-async function runMaestro(spec: ProcessSpec): Promise<ProcessOutcome> {
+async function runEvolve(spec: ProcessSpec): Promise<ProcessOutcome> {
   try {
     return await runProcess(spec);
   } catch (error) {
@@ -556,30 +515,30 @@ async function runMaestro(spec: ProcessSpec): Promise<ProcessOutcome> {
   }
 }
 
-/** 名额与 GitRunner 完全独立，maestro 挂起时不影响 Git 操作。调用的限制见 server/types.ts 中 MaestroRunner 的注释。 */
-export function createMaestroRunner(options: {
-  maestroPath?: string;
+/** 名额与 GitRunner 完全独立，evolve 挂起时不影响 Git 操作。调用的限制见 server/types.ts 中 EvolveRunner 的注释。 */
+export function createEvolveRunner(options: {
+  evolvePath?: string;
   env?: NodeJS.ProcessEnv;
   platform?: NodeJS.Platform;
   timeoutMs?: number;
-  kgSyncTimeoutMs?: number;
+  codeSyncTimeoutMs?: number;
   killGraceMs?: number;
-} = {}): MaestroRunner {
+} = {}): EvolveRunner {
   const slots = createSlots(2, 1); // 全部按查询申请，即最多 2 个并发
   const isUnsupported = (options.platform ?? process.platform) === "win32";
 
-  const refused = (message: string, timedOut = false): MaestroResult => ({ ok: false, code: null, stdout: "", stderr: "", timedOut, message });
+  const refused = (message: string, timedOut = false): EvolveResult => ({ ok: false, code: null, stdout: "", stderr: "", timedOut, message });
 
-  async function execute(args: readonly string[], { cwd, deadline, signal }: Parameters<MaestroRunner["run"]>[1]): Promise<MaestroResult> {
+  async function execute(args: readonly string[], { cwd, deadline, signal }: Parameters<EvolveRunner["run"]>[1]): Promise<EvolveResult> {
     const badCwd = await describeBadCwd(cwd);
     if (badCwd !== null) return refused(badCwd);
-    if (signal?.aborted) return refused("已取消，maestro 命令未执行");
-    const timeoutMs = isKgSync(args) ? (options.kgSyncTimeoutMs ?? KG_SYNC_TIMEOUT_MS) : (options.timeoutMs ?? MAESTRO_TIMEOUT_MS);
-    const outcome = await runMaestro({
-      file: options.maestroPath ?? "maestro",
+    if (signal?.aborted) return refused("已取消，evolve 命令未执行");
+    const timeoutMs = isCodeSync(args) ? (options.codeSyncTimeoutMs ?? CODE_SYNC_TIMEOUT_MS) : (options.timeoutMs ?? EVOLVE_TIMEOUT_MS);
+    const outcome = await runEvolve({
+      file: options.evolvePath ?? "evolve",
       args,
       cwd,
-      env: maestroEnv(options.env ?? process.env, args, cwd),
+      env: evolveEnv(options.env ?? process.env, args, cwd),
       timeoutMs: Math.min(timeoutMs, Math.max(0, (deadline ?? Infinity) - Date.now())),
       killGraceMs: options.killGraceMs ?? DEFAULT_KILL_GRACE_MS,
       maxBuffer: DEFAULT_MAX_BUFFER,
@@ -589,37 +548,20 @@ export function createMaestroRunner(options: {
     const { stdout, stderr, timedOut, truncated } = outcome;
     const code = timedOut ? null : outcome.code;
     const ok = code === 0 && !truncated;
-    return { ok, code, stdout, stderr, timedOut, message: ok ? "" : describeMaestroFailure(args, outcome) };
+    return { ok, code, stdout, stderr, timedOut, message: ok ? "" : describeEvolveFailure(args, outcome) };
   }
 
-  const run: MaestroRunner["run"] = async (args, runOptions) => {
-    if (!isStage(args) && !MAESTRO_SHAPES.some((shape) => matchesShape(args, shape))) throw new MaestroCommandNotAllowedError(args);
-    if (isUnsupported) return refused("Windows 上暂不支持对接 Maestro");
-    if (isKgSync(args)) return execute(args, runOptions); // 不占名额，否则状态查询要等它几十秒；由 server/code-index.ts 保证同时只有 1 个
-    if (!(await slots.acquire(false, runOptions.deadline))) return refused("已到截止时间，maestro 命令未执行", true);
-    try {
-      return await execute(args, runOptions);
-    } finally {
-      slots.release(false);
-    }
-  };
-
-  let probe: { result: Promise<Done>; expiresAt: number } | null = null;
-
   return {
-    run,
-    available() {
-      if (probe !== null && Date.now() < probe.expiresAt) return probe.result;
-      const current: NonNullable<typeof probe> = {
-        expiresAt: Infinity,
-        result: run(["--version"], { cwd: os.tmpdir() }).then(({ ok, message }): Done => {
-          if (ok) return { ok };
-          current.expiresAt = Date.now() + MAESTRO_RETRY_MS;
-          return { ok, message };
-        }),
-      };
-      probe = current;
-      return current.result;
+    async run(args, runOptions) {
+      if (!EVOLVE_SHAPES.some((shape) => matchesShape(args, shape))) throw new EvolveCommandNotAllowedError(args);
+      if (isUnsupported) return refused("Windows 上暂不支持对接 Evolve");
+      if (isCodeSync(args)) return execute(args, runOptions); // 不占名额，否则读取提案要等它几十秒；由 server/code-index.ts 保证同时只有 1 个
+      if (!(await slots.acquire(false, runOptions.deadline))) return refused("已到截止时间，evolve 命令未执行", true);
+      try {
+        return await execute(args, runOptions);
+      } finally {
+        slots.release(false);
+      }
     },
   };
 }

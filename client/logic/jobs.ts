@@ -8,7 +8,6 @@ const KIND_TEXT: Record<JobKind, string> = {
   "start-task": "新建分支",
   reset: "重置",
   remove: "删除",
-  collect: "收集知识",
   index: "建立代码索引",
   "open-branch": "打开已有分支",
 };
@@ -114,8 +113,7 @@ function noteOf(step: JobStep, item: JobOutcome | null): Note[] {
 export function jobReport(snapshot: JobSnapshot, label?: string, project?: string): JobReport {
   const { kind, status } = snapshot;
   const steps = snapshot.steps.filter(({ isNote }) => !isNote);
-  // 收集知识的步骤是各个来源，不是同一个工作区的各仓
-  const byRepo = kind !== "collect" && steps.some(({ repo }) => repo !== undefined) && steps.every(({ desk }) => desk === steps[0].desk);
+  const byRepo = steps.some(({ repo }) => repo !== undefined) && steps.every(({ desk }) => desk === steps[0].desk);
   const groups = new Map<string, JobStep[]>(); // 逐仓写时，键为空的是整个工作区的说明
   for (const step of steps) {
     const key = byRepo ? step.repo ?? "" : step.desk;
@@ -184,13 +182,13 @@ const SPOKEN_FAILURES = 3;
 /** 读屏念出的进度，只随状态变化，不逐步骤念；结束时念标题与失败原因。snapshot 为 null 时还没有读到。 */
 export function jobSpeech(snapshot: JobSnapshot | null, reconnecting: boolean, label?: string, project?: string): string | null {
   if (snapshot === null) return reconnecting ? "正在重新连接" : "正在读取进度";
-  const { kind, status, blockedReason, steps } = snapshot;
+  const { status, blockedReason, steps } = snapshot;
   if (reconnecting || status === "running") {
     const state = reconnecting ? "正在重新连接" : STATUS_TEXT[status];
     const action = jobName(snapshot, label);
     if (action === undefined) return state;
     const name = withProject(action, project);
-    const desks = kind === "collect" ? [] : [...new Set(steps.filter(({ isNote }) => !isNote).map(({ desk }) => desk))]; // 收集时逐个加入，会反复念
+    const desks = [...new Set(steps.filter(({ isNote }) => !isNote).map(({ desk }) => desk))];
     return `${name}${desks.length === 0 ? "" : `，${shortList(desks, "个工作区")}`}：${state}`;
   }
   if (status === "lost" && steps.length === 0) return null; // 没有别的内容，由提示框念

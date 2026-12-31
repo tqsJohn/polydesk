@@ -53,13 +53,6 @@ export function assertSyncFile(value: string): void {
   if (RESERVED_ROOT_FILES.some((name) => name.toLowerCase() === value.toLowerCase())) reject(field, value, "该文件名属于旧版 PolyDesk 的任务文件，不能填写在此处");
 }
 
-/** 用作 maestro 的链接名：main 是主书桌，current 是 maestro 的保留名。 */
-export function assertKnowledgeSourceName(value: string): void {
-  const field = "知识来源名称";
-  if (!/^[A-Za-z0-9_][A-Za-z0-9_-]*$/.test(value)) reject(field, value, "名称只能含字母、数字、下划线与连字符，且不能以连字符开头");
-  if (["main", "current"].includes(value.toLowerCase())) reject(field, value, "名称不能是 main 或 current");
-}
-
 /** 子仓名只在清单中精确查找。 */
 export function assertCopyIgnoredPath(value: string, repoNames: readonly string[]): { repo: string; path: string } {
   const field = "本地配置文件";

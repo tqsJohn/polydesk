@@ -7,7 +7,7 @@ import { createCodeIndex } from "./code-index";
 import { deskContext } from "./desk-ops";
 import { createGitFetcher } from "./git/fetch";
 import { createGitRepo } from "./git/repo";
-import { createGitRunner, createMaestroRunner } from "./git/run";
+import { createEvolveRunner, createGitRunner } from "./git/run";
 import { createJobs } from "./jobs";
 import { createDeskLocks, createKeyedQueue } from "./locks";
 import { createRegistry } from "./registry";
@@ -34,13 +34,13 @@ describe("inspectDesk", () => {
     const repoLocks = createKeyedQueue();
     const repo = createGitRepo({ runner, repoLocks });
     const jobs = createJobs();
-    const maestro = createMaestroRunner({ maestroPath: path.join(fixture.root, "no-maestro") });
+    const evolve = createEvolveRunner({ evolvePath: path.join(fixture.root, "no-evolve") });
     const registry = createRegistry({ filePath: path.join(dataDir, "registry.json") });
     return {
       dataDir, now, runner, repo, registry,
       fetcher: createGitFetcher({ runner, repo, repoLocks, now }),
-      deskLocks: createDeskLocks(), poolQueue: createKeyedQueue(), jobs, maestro,
-      codeIndex: createCodeIndex({ maestro, jobs, registry }),
+      deskLocks: createDeskLocks(), poolQueue: createKeyedQueue(), jobs, evolve,
+      codeIndex: createCodeIndex({ evolve, jobs, registry }),
     };
   }
 

@@ -5,7 +5,7 @@ import { createCodeIndex } from "./server/code-index";
 import { resolveDataDir } from "./server/data-dir";
 import { createGitFetcher } from "./server/git/fetch";
 import { createGitRepo } from "./server/git/repo";
-import { createGitRunner, createMaestroRunner } from "./server/git/run";
+import { createEvolveRunner, createGitRunner } from "./server/git/run";
 import { registerHandlers } from "./server/handlers";
 import { createJobs } from "./server/jobs";
 import { createDeskLocks, createKeyedQueue } from "./server/locks";
@@ -19,7 +19,7 @@ function createDeps(): ServerDeps {
   const runner = createGitRunner();
   const repoLocks = createKeyedQueue(); // 主仓锁：repo 与 fetcher 必须共用，否则 fetch 与 worktree 改动不会互相排队
   const repo = createGitRepo({ runner, repoLocks });
-  const maestro = createMaestroRunner();
+  const evolve = createEvolveRunner();
   const jobs = createJobs();
   const registry = createRegistry({ filePath: path.join(dataDir, "registry.json"), now });
   return {
@@ -27,13 +27,13 @@ function createDeps(): ServerDeps {
     now,
     registry,
     runner,
-    maestro,
+    evolve,
     repo,
     fetcher: createGitFetcher({ runner, repo, repoLocks, now }),
     deskLocks: createDeskLocks(),
     poolQueue: createKeyedQueue(),
     jobs,
-    codeIndex: createCodeIndex({ maestro, jobs, registry }),
+    codeIndex: createCodeIndex({ evolve, jobs, registry }),
   };
 }
 

@@ -1,17 +1,16 @@
 // 重置、新建分支与打开已有分支都要切换代码，对代码索引的处理相同。
-import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type JobSnapshot, openBranchRpc, resetDeskRpc, startTaskRpc } from "../../shared/rpc";
 import { createHarness, type Harness } from "../../test/support/harness";
-import type { MaestroResult, PoolConfig } from "../types";
+import type { EvolveResult, PoolConfig } from "../types";
 
-const OK: MaestroResult = { ok: true, code: 0, stdout: "", stderr: "", timedOut: false, message: "" };
+const OK: EvolveResult = { ok: true, code: 0, stdout: "", stderr: "", timedOut: false, message: "" };
 const SWITCHING = "工作区要切换代码，已停止，切换后重新建立";
 
 let harness: Harness;
 let poolId: string;
-/** 已启动的 kg sync，按顺序；由测试或取消结束。 */
+/** 已启动的 code sync，按顺序；由测试或取消结束。 */
 let syncs: Array<{ stopped: boolean; finish(): void }>;
 
 const setEngine = (knowledgeEngine: PoolConfig["knowledgeEngine"]): Promise<void> => harness.deps.registry.mutate((draft) => {
@@ -37,16 +36,14 @@ beforeEach(async () => {
   harness = await createHarness();
   poolId = (await harness.registerPool()).id;
   await harness.seedDesk("work2");
-  await mkdir(path.join(workspaceDir(), ".workflow"));
   for (const repo of ["backend", "frontend"]) {
     await harness.fixture.commitRemote(repo, "feat/a");
     await harness.fixture.git(harness.fixture.mainRepo(repo), "fetch", "--quiet");
   }
   syncs = [];
-  const { maestro } = harness.deps;
-  harness.deps.maestro = {
-    ...maestro,
-    run: (args, options) => (args[0] !== "kg" ? maestro.run(args, options) : new Promise((resolve) => {
+  const { evolve } = harness.deps;
+  harness.deps.evolve = {
+    run: (args, options) => (args[0] !== "code" ? evolve.run(args, options) : new Promise((resolve) => {
       const sync = { stopped: false, finish: () => resolve(OK) };
       syncs.push(sync);
       options.signal?.addEventListener("abort", () => {
@@ -55,7 +52,7 @@ beforeEach(async () => {
       });
     })),
   };
-  await setEngine("maestro");
+  await setEngine("evolve");
 });
 afterEach(async () => {
   await harness.deps.codeIndex.stop();
@@ -89,8 +86,8 @@ describe.each(OPERATIONS)("%s", (_name, operate) => {
     await vi.waitFor(() => expect(syncs).toHaveLength(2), 5_000);
   });
 
-  it.each([["none", 0], ["maestro", 1]] as const)("期间知识引擎改为 %s 时，按新的设置决定是否建立", async (engine, count) => {
-    await setEngine(engine === "none" ? "maestro" : "none");
+  it.each([["none", 0], ["evolve", 1]] as const)("期间知识引擎改为 %s 时，按新的设置决定是否建立", async (engine, count) => {
+    await setEngine(engine === "none" ? "evolve" : "none");
     harness.onGit((args) => args[0] === "fetch", async () => {
       if (harness.deps.registry.read().pools[0].knowledgeEngine !== engine) await setEngine(engine);
     });

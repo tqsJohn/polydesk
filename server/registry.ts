@@ -36,6 +36,7 @@ const deskSchema = z.looseObject({
   archivedDirs: z.array(z.string()).optional(),
 });
 // `tasks` 键属于 1.7.0 及以前版本的任务功能，用户的数据文件中可能还有：当作未知字段原样读写，不核对其中的内容，也不得重新使用这个名称。
+// `knowledgeSources` 键属于 1.x 的 Maestro 支持，同样原样读写。
 const poolSchema = z.looseObject({
   id: z.string(),
   name: z.string(),
@@ -47,7 +48,6 @@ const poolSchema = z.looseObject({
   copyIgnoredFiles: z.array(z.string()),
   cacheDirNames: z.array(z.string()),
   knowledgeEngine: knowledgeEngineSchema.optional(),
-  knowledgeSources: z.array(z.looseObject({ name: z.string(), path: z.string() })).optional(),
   desks: z.array(deskSchema),
   createdAt: z.string(),
   updatedAt: z.string(),

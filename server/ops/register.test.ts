@@ -429,129 +429,63 @@ describe("归属与注销", () => {
   });
 });
 
-describe("知识引擎与来源", () => {
-  const HINT = "可以开启";
-  const initMain = (): Promise<string | undefined> => mkdir(path.join(harness.fixture.mainDesk, ".workflow"), { recursive: true });
-  /** 建一个来源目录，默认已初始化 Maestro。 */
-  async function source(name: string, ready = true): Promise<{ name: string; path: string }> {
-    const target = path.join(harness.fixture.root, "sources", name);
-    await mkdir(ready ? path.join(target, ".workflow") : target, { recursive: true });
-    return { name, path: target };
-  }
+describe("知识引擎", () => {
+  const initWiki = (): Promise<void> => mkdir(path.join(harness.fixture.mainDesk, "wiki"));
+  const saved = async () => JSON.parse((await text(registryPath())) ?? "").pools[0];
 
   beforeEach(() => use());
 
-  it("只在传入时写这两个字段，未传时保持原值", async () => {
+  it("只在传入时写入，未传时保持原值；新注册时可以一并保存", async () => {
     await register();
-    const saved = async () => JSON.parse((await text(registryPath())) ?? "").pools[0];
     expect(await saved()).not.toHaveProperty("knowledgeEngine");
-    expect(await saved()).not.toHaveProperty("knowledgeSources");
-    const old = await source("old");
-    const output = await register({ knowledgeEngine: "maestro", knowledgeSources: [{ name: "old", path: `${old.path}/` }] });
-    expect(output).toMatchObject({ ok: true, warnings: [], pool: { knowledgeEngine: "maestro", knowledgeSources: [old] } });
+    expect(await register({ knowledgeEngine: "evolve" })).toMatchObject({ ok: true, warnings: [], pool: { knowledgeEngine: "evolve" } });
     await register({ deskPrefix: "desk" });
-    expect(await saved()).toMatchObject({ deskPrefix: "desk", knowledgeEngine: "maestro", knowledgeSources: [old] });
-    await register({ knowledgeEngine: "none", knowledgeSources: [] });
-    expect(await saved()).toMatchObject({ knowledgeEngine: "none", knowledgeSources: [] });
+    expect(await saved()).toMatchObject({ deskPrefix: "desk", knowledgeEngine: "evolve" });
+    await register({ knowledgeEngine: "none" });
+    expect(await saved()).toMatchObject({ knowledgeEngine: "none" });
+    await unregister(savedPools()[0].id, []);
+    expect(await register({ knowledgeEngine: "evolve" })).toMatchObject({ ok: true, pool: { knowledgeEngine: "evolve" } });
   });
 
-  it("新注册时一并保存", async () => {
-    const old = await source("old");
-    const output = await register({ knowledgeEngine: "maestro", knowledgeSources: [old] });
-    expect(output).toMatchObject({ ok: true, warnings: [], pool: { knowledgeEngine: "maestro", knowledgeSources: [old] } });
-  });
-
-  it("主书桌有 .workflow 而没有开启时返回 maestroDetected，不放进 warnings", async () => {
-    await initMain();
-    for (const input of [{}, { knowledgeEngine: "none" as const }]) {
-      const output = await register(input);
-      expect(output).toMatchObject({ ok: true, maestroDetected: true, warnings: [] });
-      expect(output.warnings.join()).not.toContain(HINT);
-    }
-  });
-
-  it("已开启，或主书桌没有 .workflow 时，输出中没有 maestroDetected", async () => {
-    expect(await register()).not.toHaveProperty("maestroDetected", true);
-    await initMain();
-    const output = await register({ knowledgeEngine: "maestro" });
-    expect(output.ok).toBe(true);
-    expect(output.maestroDetected).toBeUndefined();
-  });
-
-  it("不合法的来源被拒绝，没有写入任何内容", async () => {
+  it("旧版的 maestro 与知识来源：保存其他设置时不变，不能再选它", async () => {
     await register();
-    await harness.seedDesk("work2");
-    const [one, two] = [await source("one"), await source("two")];
-    const linked = path.join(harness.fixture.root, "linked");
-    await symlink(one.path, linked);
-    const file = path.join(harness.fixture.root, "file");
-    await writeFile(file, "");
-    const before = await written();
-    for (const [knowledgeSources, reason] of [
-      [[{ name: "Main", path: one.path }], "名称不能是 main 或 current"],
-      [[{ name: "a b", path: one.path }], "名称只能含"],
-      [[one, { ...two, name: "one" }], "知识来源 one 重复"],
-      [[{ name: "one", path: "sources/one" }], "必须是绝对路径"],
-      [[{ name: "one", path: `${one.path}-gone` }], "目录不存在"],
-      [[{ name: "one", path: file }], "目录不存在"],
-      [[one, { name: "two", path: linked }], "知识来源 two 与 one 是同一个目录"],
-      [[{ name: "one", path: harness.deskPath("work1") }], "是本项目的工作区"],
-      [[{ name: "one", path: harness.deskPath("work2") }], "是本项目的工作区"],
-    ] as const) {
-      await expect(register({ knowledgeEngine: "maestro", knowledgeSources: [...knowledgeSources] }), reason).rejects.toThrow(reason);
-    }
-    await expect(register({ syncFiles: ["polydesk_board.md"] })).rejects.toThrow("属于旧版 PolyDesk 的任务文件");
-    await expect(written()).resolves.toEqual(before);
+    const old = { knowledgeEngine: "maestro", knowledgeSources: [{ name: "old", path: "/srv/old" }] };
+    await harness.deps.registry.mutate((draft) => void Object.assign(draft.pools[0], old));
+    expect(await register({ deskPrefix: "desk" })).toMatchObject({ ok: true, pool: { knowledgeEngine: "maestro" } });
+    expect(await saved()).toMatchObject({ deskPrefix: "desk", ...old });
+    await expect(register({ knowledgeEngine: "maestro" as "none" })).rejects.toThrow();
+    await register({ knowledgeEngine: "evolve" });
+    expect(await saved()).toMatchObject({ ...old, knowledgeEngine: "evolve" });
   });
 
-  it("来源没有 .workflow 时只警告", async () => {
-    const plain = await source("plain", false);
-    const output = await register({ knowledgeSources: [plain] });
-    expect(output).toMatchObject({ ok: true, pool: { knowledgeSources: [plain] } });
-    expect(output.warnings).toEqual([expect.stringMatching(/^知识来源 plain 的目录中没有 \.workflow\//)]);
+  it("主书桌有 wiki/ 而没有启用时返回 wikiDetected，不放进 warnings；已启用或没有 wiki/ 时不返回", async () => {
+    expect((await register()).wikiDetected).toBeUndefined();
+    await initWiki();
+    for (const input of [{}, { knowledgeEngine: "none" as const }]) expect(await register(input)).toMatchObject({ ok: true, wikiDetected: true, warnings: [] });
+    expect((await register({ knowledgeEngine: "evolve" })).wikiDetected).toBeUndefined();
   });
 
-  it("主书桌或来源的 .workflow 读取失败时按没有处理，注册与保存仍成功", async () => {
-    const plain = await source("plain", false);
-    for (const dir of [harness.fixture.mainDesk, plain.path]) await symlink(".workflow", path.join(dir, ".workflow"));
+  it("主书桌的 wiki/ 读取失败时按没有处理，注册仍成功", async () => {
+    await symlink("wiki", path.join(harness.fixture.mainDesk, "wiki"));
     const output = await register();
     expect(output).toMatchObject({ ok: true, warnings: [] });
-    expect(output.maestroDetected).toBeUndefined();
-    const saved = await register({ knowledgeSources: [plain] });
-    expect(saved).toMatchObject({ ok: true, pool: { knowledgeSources: [plain] } });
-    expect(saved.warnings).toEqual([expect.stringMatching(/^知识来源 plain 的目录中没有 \.workflow\/ 或无法读取/)]);
+    expect(output.wikiDetected).toBeUndefined();
   });
 
-  it("只改来源的名称时，说明已有书桌要先去掉旧名称再重跑扩容", async () => {
-    await register();
-    await harness.seedDesk("work2");
-    const [one, two] = [await source("one"), await source("two")];
-    await register({ knowledgeEngine: "maestro", knowledgeSources: [one] });
-    const renamed = "知识来源 one 改名为 uno：已有工作区（work2）要先在工作区中执行 maestro workspace unlink one，再对其编号执行一次「新建工作区」，才会按新名称链接";
-    const uno = { ...one, name: "uno" };
-    expect((await register({ knowledgeSources: [uno] })).warnings).toEqual([renamed]);
-    await register({ knowledgeSources: [one] });
-    expect((await register({ knowledgeSources: [uno, two] })).warnings).toEqual([renamed, "已有工作区（work2）需要对其编号执行一次「新建工作区」才会链接"]);
-  });
-
-  it("有分身书桌时，开启、新增与移除来源都说明对已有书桌的影响", async () => {
+  it("已有其他书桌时，启用的那一次提示同步 Wiki；再次保存不提示", async () => {
     await register();
     for (const desk of ["work2", "work3"]) await harness.seedDesk(desk);
-    const [one, two] = [await source("one"), await source("two")];
-    const rerun = "已有工作区（work2、work3）需要对其编号执行一次「新建工作区」才会链接";
-    const unlink = (name: string): string => `已有工作区上的链接不会自动删除，需要时在该工作区执行 maestro workspace unlink ${name}`;
-    const warnings = async (input: Parameters<typeof register>[0]): Promise<string[]> => (await register(input)).warnings;
-    expect(await warnings({ knowledgeSources: [one] })).toEqual([]);
-    expect(await warnings({ knowledgeEngine: "maestro" })).toEqual([rerun]);
-    expect(await warnings({ knowledgeEngine: "maestro" })).toEqual([]);
-    expect(await warnings({ knowledgeSources: [one, two] })).toEqual([rerun]);
-    expect(await warnings({ knowledgeSources: [two] })).toEqual([unlink("one")]);
-    expect(await warnings({ knowledgeSources: [{ name: "two", path: one.path }] })).toEqual([unlink("two"), rerun]);
+    expect((await register({ knowledgeEngine: "none" })).warnings).toEqual([]);
+    expect((await register({ knowledgeEngine: "evolve" })).warnings).toEqual(["已有工作区（work2、work3）还没有主工作区的 Wiki，请在页面中点「同步 Wiki」"]);
+    expect((await register({ knowledgeEngine: "evolve" })).warnings).toEqual([]);
   });
 
-  it("开启后不生成任务文件，也没有 warnings", async () => {
+  it("旧版任务文件的名称不能作为根目录文件；启用后也不生成任务文件", async () => {
     await register();
-    expect(await register({ knowledgeEngine: "maestro" })).toMatchObject({ ok: true, warnings: [] });
+    const before = await written();
+    await expect(register({ syncFiles: ["polydesk_board.md"] })).rejects.toThrow("属于旧版 PolyDesk 的任务文件");
+    await expect(written()).resolves.toEqual(before);
+    await register({ knowledgeEngine: "evolve" });
     for (const name of [BOARD_FILE, SLOT_FILE]) expect(await text(path.join(harness.fixture.mainDesk, name))).toBeNull();
   });
 });
@@ -561,18 +495,15 @@ describe("代码索引", () => {
 
   it.each([
     ["移除项目", "项目已移除，已停止", (poolId: string) => unregister(poolId, ["work2"])],
-    ["改为不使用 Maestro", "项目已不使用 Maestro，已停止", () => register({ knowledgeEngine: "none" })],
+    ["改为不使用 Evolve", "项目已不使用 Evolve，已停止", () => register({ knowledgeEngine: "none" })],
   ])("%s时停止，返回时已经结束，写明原因", async (_title, message, act) => {
-    await register({ knowledgeEngine: "maestro" });
+    await register({ knowledgeEngine: "evolve" });
     const [{ id }] = savedPools();
     await harness.seedDesk("work2");
-    await mkdir(path.join(harness.deskPath("work2"), ".workflow"));
-    const { maestro } = harness.deps;
-    harness.deps.maestro = {
-      ...maestro,
-      run: (args, options) => (args[0] !== "kg" ? maestro.run(args, options) : new Promise((resolve) => {
+    harness.deps.evolve = {
+      run: (_args, options) => new Promise((resolve) => {
         options.signal?.addEventListener("abort", () => resolve({ ok: false, code: null, stdout: "", stderr: "", timedOut: false, message: "已终止" }));
-      })),
+      }),
     };
     await harness.deps.codeIndex.request(savedPools()[0].id, ["work2"]);
     const [jobId] = harness.deps.jobs.running(id);

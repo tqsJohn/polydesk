@@ -1,5 +1,5 @@
 // 去掉任务功能之后的升级清理：启动时只删除自己生成的、没有改过的旧任务文件，其余保留并列出；数据文件中的旧任务记录一直不变。
-// 前提与 e2e-pool.mjs 相同：私有 daemon 在运行，已执行 seed.sh 并安装插件，POOL_ROOT 还没有注册过。不需要 maestro。
+// 前提与 e2e-pool.mjs 相同：私有 daemon 在运行，已执行 seed.sh 并安装插件，POOL_ROOT 还没有注册过。不需要 evolve。
 // 会重启私有 daemon，并在它停止期间改写 PD_ROOT 中的插件数据。
 // 用法：PD_ROOT=<目录> node e2e-legacy.mjs <端口> <POOL_ROOT>。结果以 JSON 写到标准输出，进度写到标准错误。
 import assert from "node:assert/strict";

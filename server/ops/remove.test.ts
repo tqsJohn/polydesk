@@ -8,17 +8,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type DeskState, fetchAllRpc, type JobSnapshot, registerPoolRpc, registerWorkspacesRpc, removeDeskRpc, resetDeskRpc, startTaskRpc,
 } from "../../shared/rpc";
-import { knowledgeCollectRpc } from "../../shared/rpc";
-import { createFakeMaestro, type FakeMaestro, seedCandidate } from "../../test/support/fake-maestro";
+import { createFakeEvolve, type FakeEvolve, seedProposals, writeWiki } from "../../test/support/fake-evolve";
 import { createGitFixture, makeFifo } from "../../test/support/git-fixture";
 import { createHarness, type Harness } from "../../test/support/harness";
 import { listBackups } from "../backup";
-import { DEFAULT_MAESTROIGNORE } from "../code-index";
 import { utcStamp } from "../data-dir";
 import { BOARD_FILE, seal, SLOT_FILE } from "../legacy-files";
 import { readDeskActivity } from "../paseo";
 import type { DeskLockHolder, DeskRecord } from "../types";
 import type { PoolConfig } from "../types";
+import { syncWiki } from "../wiki";
 
 // 只用来让指定的改名失败；没有设置时执行真实的函数
 const faults = vi.hoisted(() => ({ rename: undefined as ((source: string) => boolean) | undefined }));
@@ -271,7 +270,7 @@ describe("中止点：执行调用之内", () => {
     const output = await remove();
     expect(output).toEqual({
       ok: true, lastFetchAt: expect.any(String), blockedRepos: [], terminals: [], services: [], ignoredFiles: [], ignoredDirs: [],
-      otherWorkspaces: [], archived: [],
+      otherWorkspaces: [], movedRootItems: [], archived: [],
       heads: await Promise.all(REPOS.map(async (repo) => ({ repo, headSha: await headOf(repoPath(repo)), unpushed: false, detachedCommits: 0, unpushedCommits: 0 }))),
     });
     expect(await registryText()).toBe(before);
@@ -1593,42 +1592,42 @@ describe("路径规则", () => {
   });
 });
 
-// ---- 经验、.workflow 与旧任务文件 ----
+// ---- 知识、代码索引与旧任务文件 ----
 
-describe("经验、.workflow 与旧任务文件", () => {
-  let fake: FakeMaestro;
+describe("知识、代码索引与旧任务文件", () => {
+  let fake: FakeEvolve;
   afterEach(() => {
     faults.rename = undefined;
   });
 
-  /** 开启 Maestro，主书桌已初始化，work2 的根目录有一个含 1 条经验的 Session。 */
-  async function useMaestro(options: Parameters<typeof createHarness>[0] = {}): Promise<void> {
-    const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "polydesk-remove-maestro-")));
+  /** 开启 Evolve，work2 的根目录有 1 条没有提到主书桌的提案。 */
+  async function useEvolve(options: Parameters<typeof createHarness>[0] = {}): Promise<void> {
+    const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "polydesk-remove-evolve-")));
     cleanups.push(() => rm(directory, { recursive: true, force: true }));
-    fake = await createFakeMaestro(directory);
-    await use("ready", { maestroPath: fake.path, ...options });
-    await setEngine("maestro");
-    await mkdir(path.join(harness.fixture.mainDesk, ".workflow"));
-    await seedCandidate(harness.deskPath("work2"), "s-root", { title: "根目录" });
+    fake = await createFakeEvolve(directory);
+    await use("ready", { evolvePath: fake.path, ...options });
+    await setEngine("evolve");
+    await seedProposals(harness.deskPath("work2"), "pending");
   }
   const setPool = (change: (pool: PoolConfig) => void): Promise<void> => harness.deps.registry.mutate((draft) => change(draft.pools[0]));
   const setEngine = (engine: PoolConfig["knowledgeEngine"]): Promise<void> => setPool((pool) => void (pool.knowledgeEngine = engine));
   /** 子仓中被忽略的内容不计入未提交的改动。 */
   const ignoreInRepo = (repo: string, pattern: string): Promise<void> =>
     writeFile(path.join(harness.fixture.mainRepo(repo), ".git", "info", "exclude"), `${pattern}\n`);
-  /** repo 中有一个含 1 条经验的 Session，按 pattern 忽略。 */
-  async function seedRepo(repo = "frontend", pattern = ".workflow/"): Promise<void> {
+  /** repo 中有 evolve 的状态目录，按 pattern 忽略。 */
+  async function seedRepo(repo = "frontend", pattern = ".evolve/"): Promise<void> {
     await ignoreInRepo(repo, pattern);
-    await seedCandidate(repoPath(repo), "s-repo", { title: "仓库" });
-    await writeFile(repoPath(repo, ".workflow", "sessions", "s-repo", "raw.bin"), Buffer.from([0, 255, 10, 13, 128]));
+    if (pattern === ".evolve/") await seedProposals(repoPath(repo), "pending");
+    await mkdir(repoPath(repo, ".evolve", "sessions"), { recursive: true });
+    await writeFile(repoPath(repo, ".evolve", "sessions", "raw.bin"), Buffer.from([0, 255, 10, 13, 128]));
   }
 
-  const workflowOf = (...names: string[]): string => path.join(harness.deskPath("work2"), ".workflow", ...names);
+  const stateOf = (...names: string[]): string => path.join(harness.deskPath("work2"), ".evolve", ...names);
   const quarantineRoot = (): string => path.join(harness.fixture.rootDir, ".polydesk-quarantine");
   const quarantined = async (): Promise<string[]> => (existsSync(quarantineRoot()) ? (await readdir(quarantineRoot())).sort() : []);
   /** 隔离区中 owner 的目录，须恰好 count 个，按时间排列。owner 为 work2 或 work2-<子仓>。 */
   async function quarantineOf(owner: string, count = 1): Promise<string[]> {
-    const names = (await quarantined()).filter((name) => new RegExp(`^${owner}-\\.workflow-\\d{8}T\\d{9}Z$`).test(name));
+    const names = (await quarantined()).filter((name) => new RegExp(`^${owner}-knowledge-\\d{8}T\\d{9}Z$`).test(name));
     expect(names).toHaveLength(count);
     return names.map((name) => path.join(quarantineRoot(), name));
   }
@@ -1638,187 +1637,212 @@ describe("经验、.workflow 与旧任务文件", () => {
     const files = entries.filter((entry) => entry.isFile()).map((entry) => path.join(entry.parentPath, entry.name)).sort();
     return Object.fromEntries(await Promise.all(files.map(async (file) => [path.relative(root, file), (await readFile(file)).toString("base64")])));
   }
-  async function sessionsIn(cwd: string): Promise<string[]> {
-    const output = await harness.deps.maestro.run(["session", "list", "--json"], { cwd });
-    return (JSON.parse(output.stdout) as { result: Array<{ session_id: string }> }).result.map(({ session_id }) => session_id);
-  }
-  const inboxTitles = async (): Promise<string[]> => {
-    const file = path.join(harness.fixture.mainDesk, ".workflow", "sessions", "polydesk-inbox", "knowledge-delta.json");
-    return (JSON.parse(await readFile(file, "utf8")) as { candidates: Array<{ title: string }> }).candidates.map(({ title }) => title);
-  };
   const removedRepos = (): string[] => callsOf("worktree", "remove").map(({ args }) => path.basename(args[args.length - 1]));
-  const stopCalls = async (): Promise<string[]> =>
-    (await fake.calls()).filter(({ args }) => args.join(" ") === "search-daemon stop").map(({ cwd }) => path.relative(harness.fixture.rootDir, cwd));
-  const collected = (count: number) => ({ desk: "work2", status: "done", message: `已收集 ${count} 条知识，待审 ${count} 条，自动暂存 0 条` });
   const rebuild = async (): Promise<void> => {
     expect(await harness.expand(2, 2)).toMatchObject({ status: "succeeded" });
     expect(desk()?.state).toBe("ready");
   };
 
-  // ---- N-03 书桌自己的 .workflow ----
+  // ---- 代码索引 ----
 
-  it("正在建立代码索引时删除：先终止索引，移走之后不再出现 .workflow，同一编号可以重新建桌", async () => {
-    await useMaestro();
-    await fake.fail("kg sync", "hang");
+  it("正在建立代码索引时删除：先终止索引，之后不再出现 .codegraph，同一编号可以重新建桌", async () => {
+    await useEvolve();
+    await fake.fail("code sync", "hang");
     const { id } = harness.deps.registry.read().pools[0];
-    await harness.deps.codeIndex.request(harness.deps.registry.read().pools[0].id, ["work2"]);
+    await harness.deps.codeIndex.request(id, ["work2"]);
     const [jobId] = harness.deps.jobs.running(id);
-    await vi.waitFor(() => expect(existsSync(path.join(harness.deskPath("work2"), ".maestroignore"))).toBe(true), 10_000);
-    expect((await removeAll()).snapshot).toMatchObject({ kind: "remove", status: "succeeded" });
-    expect(await harness.waitJob(jobId)).toMatchObject({ status: "succeeded", steps: [{ desk: "work2", status: "done", message: "工作区正在删除，已停止" }] });
-    expect(existsSync(harness.deskPath("work2"))).toBe(false);
-    const [moved] = await quarantineOf("work2");
-    expect(existsSync(path.join(moved, ".workflow", "kg", "maestro.db.lock"))).toBe(false);
-    await fake.fail("kg sync", "exit1");
-    await rebuild();
-  });
-
-  it("开始移除子仓之前索引已经终止", async () => {
-    await useMaestro();
-    await fake.fail("kg sync", "hang");
-    await harness.deps.codeIndex.request(harness.deps.registry.read().pools[0].id, ["work2"]);
-    const [jobId] = harness.deps.jobs.running(harness.deps.registry.read().pools[0].id);
+    await vi.waitFor(async () => expect((await fake.calls()).filter(({ args }) => args[0] === "code")).toHaveLength(1), 10_000);
     const seen: unknown[] = [];
     harness.onGit((args) => args[0] === "worktree" && args[1] === "remove", async () => void seen.push(harness.deps.jobs.get(jobId)?.status));
-    expect((await removeAll()).snapshot.status).toBe("succeeded");
-    expect(new Set(seen)).toEqual(new Set(["succeeded"]));
-  });
-
-  it("自己执行 maestro kg sync 留下的默认 .maestroignore 一并删除，内容不同的保留并列出", async () => {
-    await useMaestro();
-    const file = path.join(harness.deskPath("work2"), ".maestroignore");
-    await writeFile(file, DEFAULT_MAESTROIGNORE);
-    expect((await removeAll()).snapshot.status).toBe("succeeded");
-    expect(existsSync(harness.deskPath("work2"))).toBe(false);
+    await expectRemoved(await removeAll());
+    expect(new Set(seen)).toEqual(new Set(["succeeded"])); // 开始移除子仓之前已经终止
+    expect(await harness.waitJob(jobId)).toMatchObject({ status: "succeeded", steps: [{ desk: "work2", status: "done", message: "工作区正在删除，已停止" }] });
+    await fake.fail("code sync", "exit1");
     await rebuild();
-    await writeFile(file, `${DEFAULT_MAESTROIGNORE}docs/\n`);
-    expect(deskMessages(await removeAll())).toContainEqual(expect.stringContaining("已保留：.maestroignore"));
-    expect(await readFile(file, "utf8")).toContain("docs/");
   });
 
-  it("N-03 书桌的 .workflow 逐字节移入隔离区，在那里能列出原 Session；书桌目录已删除，同一编号可以重新建桌", async () => {
-    await useMaestro();
-    await writeFiles({ [workflowOf("specs", "a.md")]: "规范", [workflowOf("sessions", "s-root", "runs", "r1", "report.md")]: "报告" });
-    const before = await readTree(workflowOf());
+  it("根目录与子仓中的 .codegraph 直接删除，不移到待清理目录；不需要确认", async () => {
+    await useEvolve();
+    await harness.deps.codeIndex.request(poolId(), ["work2"]);
+    await harness.waitIndex();
+    expect(existsSync(path.join(harness.deskPath("work2"), ".codegraph", "codegraph.db"))).toBe(true);
+    await ignoreInRepo("frontend", ".codegraph/");
+    await writeFiles({ [repoPath("frontend", ".codegraph", "codegraph.db")]: "索引" });
+    expect((await remove()).ignoredDirs).toEqual([{ path: "frontend/.codegraph", sizeBytes: null, isCache: true }]);
+    await expectRemoved(await removeAll());
+    const [stowed] = await quarantineOf("work2");
+    expect(await readdir(stowed)).toEqual([".evolve"]);
+    await quarantineOf("work2-frontend", 0);
+  });
+
+  it("根目录的 .codegraph 中有子目录时不是 evolve 建的，保留并列出", async () => {
+    await useEvolve();
+    const file = path.join(harness.deskPath("work2"), ".codegraph", "notes", "a.md");
+    await writeFiles({ [file]: "自己的内容" });
+    expect(deskMessages(await removeAll())).toContainEqual(expect.stringContaining("已保留：.codegraph。"));
+    expect(await readFile(file, "utf8")).toBe("自己的内容");
+  });
+
+  // ---- 书桌中的 Wiki ----
+
+  const deskWiki = (...names: string[]): string => path.join(harness.deskPath("work2"), "wiki", ...names);
+  const copyMainWiki = async (): Promise<void> => {
+    await writeWiki(harness.fixture.mainDesk, { "a.md": "规则" });
+    await syncWiki({ mainDesk: harness.fixture.mainDesk, deskPath: harness.deskPath("work2"), quarantinePath: path.join(quarantineRoot(), "unused") });
+  };
+
+  it("与上次同步之后相同的 wiki/ 直接删除，主书桌已更新也一样；主书桌的不变", async () => {
+    await useEvolve();
+    await copyMainWiki();
+    await writeWiki(harness.fixture.mainDesk, { "b.md": "新的" });
+    const before = await readTree(path.join(harness.fixture.mainDesk, "wiki"));
+    expect((await remove()).movedRootItems).toEqual([".evolve"]);
+    await expectRemoved(await removeAll());
+    const [stowed] = await quarantineOf("work2");
+    expect(await readdir(stowed)).toEqual([".evolve"]);
+    expect(await readTree(path.join(harness.fixture.mainDesk, "wiki"))).toEqual(before);
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ["改动过", () => writeFile(deskWiki("entries", "a.md"), "本工作区改的")],
+    ["多了文件", () => writeFile(deskWiki("entries", "c.md"), "本工作区加的")],
+    ["少了文件", () => rm(deskWiki("entries", "a.md"))],
+    ["没有同步记录", () => rm(stateOf("polydesk-wiki.sha256"))],
+  ])("wiki/ %s时移到待清理目录，预检时已写明", async (_title, change) => {
+    await useEvolve();
+    await copyMainWiki();
+    await change();
+    const before = await readTree(deskWiki());
+    expect((await remove()).movedRootItems).toEqual([".evolve", "wiki"]);
+    const finished = await removeAll();
+    await expectRemoved(finished);
+    const [stowed] = await quarantineOf("work2");
+    expect(await readTree(path.join(stowed, "wiki"))).toEqual(before);
+    expect(deskMessages(finished)).toEqual([`.evolve、wiki 已移到待清理目录：${stowed}`]);
+  });
+
+  it("wiki/ 本身是 Git 仓库时不动它，保留并列出", async () => {
+    await useEvolve();
+    await mkdir(deskWiki(), { recursive: true });
+    await git(deskWiki(), "init", "--quiet");
+    expect((await remove()).movedRootItems).toEqual([".evolve"]);
+    expect(deskMessages(await removeAll())).toContainEqual(expect.stringContaining("已保留：wiki。"));
+    expect(existsSync(deskWiki(".git"))).toBe(true);
+  });
+
+  it("wiki/ 是 symlink 时只移走链接，指向的目录不变", async () => {
+    await useEvolve();
+    await writeWiki(harness.fixture.mainDesk, { "a.md": "规则" });
+    await symlink(path.join(harness.fixture.mainDesk, "wiki"), deskWiki());
+    await expectRemoved(await removeAll());
+    const [stowed] = await quarantineOf("work2");
+    expect((await lstat(path.join(stowed, "wiki"))).isSymbolicLink()).toBe(true);
+    expect(await readFile(path.join(harness.fixture.mainDesk, "wiki", "entries", "a.md"), "utf8")).toBe("规则");
+  });
+
+  // ---- N-03 书桌自己的状态目录 ----
+
+  it.each([undefined, "none", "maestro"] as const)("N-03 引擎为 %s 时同样保管：根目录与子仓的状态目录都移走，没有调用 evolve", async (engine) => {
+    await useEvolve();
+    await seedRepo();
+    await setEngine(engine);
+    await rm(stateOf("closeout.db"));
+    await rm(repoPath("frontend", ".evolve", "closeout.db"));
+    await writeFiles({
+      [stateOf("sessions", "a.json")]: "{}", [path.join(harness.deskPath("work2"), ".workflow", "specs", "a.md")]: "旧规范",
+      [path.join(harness.deskPath("work2"), ".maestroignore")]: "docs/\n",
+    });
+    expect((await remove()).movedRootItems).toEqual([".evolve", ".workflow", ".maestroignore"]);
+    const finished = await removeAll();
+    await expectRemoved(finished);
+    const [root] = await quarantineOf("work2");
+    expect((await readdir(root)).sort()).toEqual([".evolve", ".maestroignore", ".workflow"]);
+    expect(deskMessages(finished)).toEqual([`.evolve、.workflow、.maestroignore 已移到待清理目录：${root}`]);
+    const [repo] = await quarantineOf("work2-frontend");
+    expect(await readdir(path.join(repo, ".evolve"))).toEqual(["sessions"]);
+    expect(harness.evolveCalls()).toEqual([]);
+    await rebuild();
+  });
+
+  it("N-03 书桌的 .evolve 逐字节移入隔离区；书桌目录已删除，同一编号可以重新建桌", async () => {
+    await useEvolve();
+    await writeFiles({ [stateOf("sessions", "s1", "report.md")]: "报告", [stateOf("memory.db")]: "经验" });
+    const before = await readTree(stateOf());
     const finished = await removeAll();
     await expectRemoved(finished);
     const [stowed] = await quarantineOf("work2");
     expect(await quarantined()).toHaveLength(1);
-    expect(await readdir(stowed)).toEqual([".workflow"]);
-    expect(await readTree(path.join(stowed, ".workflow"))).toEqual(before);
-    expect(await sessionsIn(stowed)).toEqual(["s-root"]);
-    expect(deskMessages(finished)).toEqual([collected(1).message, `.workflow 已移到待清理目录：${stowed}`]);
+    expect(await readdir(stowed)).toEqual([".evolve"]);
+    expect(await readTree(path.join(stowed, ".evolve"))).toEqual(before);
+    expect(deskMessages(finished)).toEqual([`.evolve 已移到待清理目录：${stowed}`]);
     const [stamp] = (await git(harness.fixture.mainRepo("backend"), "for-each-ref", "--format=%(refname:lstrip=4)", "refs/polydesk/rescue/work2/")).split("\n");
-    expect(path.basename(stowed)).toBe(`work2-.workflow-${stamp}`);
+    expect(path.basename(stowed)).toBe(`work2-knowledge-${stamp}`);
     await rebuild();
   });
 
-  it("N-03 书桌的 .workflow 改名失败：留在原处并列出，job 仍为 succeeded，没有留下空的隔离目录", async () => {
-    await useMaestro();
-    const before = await readTree(workflowOf());
-    faults.rename = (source) => source === workflowOf();
+  it("N-03 书桌的 .evolve 改名失败：留在原处并列出，job 仍为 succeeded，没有留下空的隔离目录", async () => {
+    await useEvolve();
+    const before = await readTree(stateOf());
+    faults.rename = (source) => source === stateOf();
     const finished = await removeAll();
     expect(finished).toMatchObject({ snapshot: { status: "succeeded" }, holder: null, state: undefined });
     expect(finished.snapshot.steps.filter(({ repo }) => repo === undefined)).toEqual([
-      collected(1),
-      { desk: "work2", status: "skipped", message: expect.stringMatching(/^\.workflow 未移到待清理目录（.*EXDEV.*），已保留在 .*；请自行移走，否则无法再次使用同一编号。移到 .* 后仍可收集其中的知识$/) },
-      { desk: "work2", status: "skipped", message: expect.stringMatching(/^工作区目录中还有其他内容，已保留：\.workflow。/) },
+      { desk: "work2", status: "skipped", message: expect.stringMatching(/^\.evolve 未移到待清理目录：.*EXDEV/) },
+      { desk: "work2", status: "skipped", message: expect.stringMatching(/^工作区目录中还有其他内容，已保留：\.evolve。/) },
     ]);
-    expect(deskMessages(finished)[1]).toContain(workflowOf());
-    expect(deskMessages(finished)[1]).toContain(`移到 ${quarantineRoot()}/<任意名称>/.workflow 后`);
-    expect(await readTree(workflowOf())).toEqual(before);
+    expect(await readTree(stateOf())).toEqual(before);
     expect(await quarantined()).toEqual([]);
   });
 
-  it("N-03 隔离区中已有同名内容时不覆盖，书桌的 .workflow 留在原处", async () => {
-    await useMaestro();
+  it("N-03 隔离区中已有同名内容时不覆盖，书桌的 .evolve 留在原处", async () => {
+    await useEvolve();
     const fixed = new Date("2026-12-24T01:02:03.004Z");
     harness.deps.now = () => fixed;
     // rename 会直接用 symlink 替换已有的文件
-    await rename(workflowOf(), awayPath("workflow"));
-    await symlink(awayPath("workflow"), workflowOf());
-    const target = path.join(quarantineRoot(), `work2-.workflow-${utcStamp(fixed)}`, ".workflow");
+    await rename(stateOf(), awayPath("state"));
+    await symlink(awayPath("state"), stateOf());
+    const target = path.join(quarantineRoot(), `work2-knowledge-${utcStamp(fixed)}`, ".evolve");
     await writeFiles({ [target]: "以前的内容" });
     const finished = await removeAll();
     expect(finished.snapshot.status).toBe("succeeded");
     expect(deskMessages(finished)[0]).toContain(`待清理目录中已有 ${target}`);
     expect(await readFile(target, "utf8")).toBe("以前的内容");
-    expect((await lstat(workflowOf())).isSymbolicLink()).toBe(true);
+    expect((await lstat(stateOf())).isSymbolicLink()).toBe(true);
   });
 
-  it("N-03 书桌的 .workflow 是 symlink 时只移走链接，不停止搜索进程，指向的目录不变", async () => {
-    await useMaestro();
-    await rename(workflowOf(), awayPath("workflow"));
-    await writeFile(path.join(awayPath("workflow"), "search-daemon.json"), "{}");
-    await symlink(awayPath("workflow"), workflowOf());
-    const before = await readTree(awayPath("workflow"));
+  it("N-03 书桌的 .evolve 是 symlink 时只移走链接，指向的目录不变", async () => {
+    await useEvolve();
+    await rename(stateOf(), awayPath("state"));
+    await symlink(awayPath("state"), stateOf());
+    const before = await readTree(awayPath("state"));
     await expectRemoved(await removeAll());
     const [stowed] = await quarantineOf("work2");
-    expect((await lstat(path.join(stowed, ".workflow"))).isSymbolicLink()).toBe(true);
-    expect(await readTree(awayPath("workflow"))).toEqual(before);
-    expect(await stopCalls()).toEqual([]);
+    expect((await lstat(path.join(stowed, ".evolve"))).isSymbolicLink()).toBe(true);
+    expect(await readTree(awayPath("state"))).toEqual(before);
   });
 
-  it("N-03 书桌目录本身是 symlink 时不移走其中的 .workflow，写明原因", async () => {
-    await useMaestro();
+  it("N-03 书桌目录本身是 symlink 时不移走其中的 .evolve，列在剩余内容中", async () => {
+    await useEvolve();
     for (const repo of REPOS) await git(harness.fixture.mainRepo(repo), "worktree", "remove", repoPath(repo));
     await rename(harness.deskPath("work2"), awayPath("work2"));
     await symlink(awayPath("work2"), harness.deskPath("work2"));
-    const before = await readTree(path.join(awayPath("work2"), ".workflow"));
+    const before = await readTree(path.join(awayPath("work2"), ".evolve"));
     const finished = await removeAll();
     expect(finished).toMatchObject({ snapshot: { status: "succeeded" }, state: undefined });
-    expect(deskMessages(finished)[1]).toMatch(/^\.workflow 未移到待清理目录（工作区目录是 symlink），已保留在 /);
-    expect(await readTree(path.join(awayPath("work2"), ".workflow"))).toEqual(before);
+    expect(deskMessages(finished)).toEqual([expect.stringMatching(/^工作区目录中还有其他内容，已保留：.*\.evolve/)]);
+    expect(await readTree(path.join(awayPath("work2"), ".evolve"))).toEqual(before);
     expect(await quarantined()).toEqual([]);
   });
 
-  it("N-03 先停止搜索进程再改名，子仓的在取主仓锁之前", async () => {
-    await useMaestro();
-    await seedRepo();
-    const markers = [workflowOf("search-daemon.json"), repoPath("frontend", ".workflow", "search-daemon.json")];
-    for (const marker of markers) await writeFile(marker, "{}");
-    let release: (() => Promise<void>) | undefined;
-    // rescue ref 都已写完，此后 job 只在移除 frontend 时需要这把锁
-    onNth(["update-ref"], 3, async () => void harness.holdGit({ mainRepo: harness.fixture.mainRepo("frontend") }).then((held) => (release = held)));
-    const jobId = await start();
-    await vi.waitFor(async () => expect(await stopCalls()).toEqual(["work2/frontend"]), { timeout: 20_000 });
-    expect(removedRepos()).toEqual(["backend"]);
-    expect(existsSync(repoPath("frontend", ".workflow"))).toBe(true);
-    await vi.waitFor(() => expect(release).toBeDefined());
-    await release?.();
-    await expectRemoved(await finish(jobId));
-    expect(await stopCalls()).toEqual(["work2/frontend", "work2"]);
-    // stop 只有在改名之前执行，才找得到并删除登记文件
-    for (const owner of ["work2", "work2-frontend"]) {
-      const [stowed] = await quarantineOf(owner);
-      expect(existsSync(path.join(stowed, ".workflow", "search-daemon.json"))).toBe(false);
-    }
-  });
-
-  it("N-03 搜索进程停止失败只记为 skipped，照常移走并完成", async () => {
-    await useMaestro();
-    await seedRepo();
-    for (const marker of [workflowOf("search-daemon.json"), repoPath("frontend", ".workflow", "search-daemon.json")]) await writeFile(marker, "{}");
-    await fake.fail("search-daemon stop", "exit1");
-    const finished = await removeAll();
-    await expectRemoved(finished);
-    expect(finished.snapshot.steps.filter(({ message }) => message?.includes("搜索进程未停止"))).toEqual([
-      { desk: "work2", status: "skipped", message: expect.stringMatching(/^frontend 的搜索进程未停止：.*模拟失败.*。它空闲后会自行退出$/s) },
-      { desk: "work2", status: "skipped", message: expect.stringMatching(/^搜索进程未停止：.*模拟失败.*。它空闲后会自行退出$/s) },
-    ]);
-    await quarantineOf("work2");
-    await quarantineOf("work2-frontend");
-  });
-
-  it("N-03 全部子仓原本不在，移走 .workflow 之后删除记录失败：state 为 removing，继续拆除时已没有 .workflow 也能完成", async () => {
-    await useMaestro();
+  it("N-03 全部子仓原本不在，移走 .evolve 之后删除记录失败：state 为 removing，继续拆除时已没有 .evolve 也能完成", async () => {
+    await useEvolve();
     for (const repo of REPOS) await git(harness.fixture.mainRepo(repo), "worktree", "remove", repoPath(repo));
     harness.failRegistryWrite(2);
     const finished = await removeAll();
     expect(finished).toMatchObject({ snapshot: { status: "failed" }, holder: null, state: "removing" });
     const stowed = await quarantineOf("work2");
     expect(deskMessages(finished)).toEqual([
-      collected(1).message, `.workflow 已移到待清理目录：${stowed[0]}`, expect.stringContaining("再次点「继续删除」即可完成"),
+      `.evolve 已移到待清理目录：${stowed[0]}`, expect.stringContaining("再次点「继续删除」即可完成"),
     ]);
     const again = await removeAll();
     await expectRemoved(again);
@@ -1826,116 +1850,93 @@ describe("经验、.workflow 与旧任务文件", () => {
     expect(await quarantineOf("work2")).toEqual(stowed);
   });
 
-  it.each([undefined, "none"] as const)("N-03 引擎为 %s 时与首版相同：书桌的 .workflow 留在原处，子仓的随子仓删除，没有调用 maestro", async (engine) => {
-    await useMaestro();
-    await seedRepo();
-    await setEngine(engine);
-    const before = await readTree(workflowOf());
-    const finished = await removeAll();
-    expect(finished.snapshot).toMatchObject({
-      status: "succeeded",
-      steps: [
-        ...REPOS.map((repo) => ({ desk: "work2", repo, status: "done", message: "已删除" })),
-        { desk: "work2", status: "skipped", message: expect.stringMatching(/^工作区目录中还有其他内容，已保留：\.workflow。/) },
-      ],
-    });
-    expect(finished.snapshot.steps).toHaveLength(4);
-    expect(await readTree(workflowOf())).toEqual(before);
-    expect(existsSync(repoPath("frontend"))).toBe(false);
-    expect(await quarantined()).toEqual([]);
-    expect(harness.maestroCalls()).toEqual([]);
-  });
+  // ---- N-03 子仓的状态目录 ----
 
-  // ---- N-03 子仓的 .workflow ----
-
-  it("N-03 子仓的 .workflow 整个被忽略：没有勾选时返回 needsConfirm 且不移动，勾选后逐字节移入隔离区", async () => {
-    await useMaestro();
+  it("N-03 子仓的 .evolve 整个被忽略：没有勾选时返回 needsConfirm 且不移动，勾选后逐字节移入隔离区", async () => {
+    await useEvolve();
     await seedRepo();
-    const before = await readTree(repoPath("frontend", ".workflow"));
+    const before = await readTree(repoPath("frontend", ".evolve"));
     const checked = await remove();
-    expect(checked.ignoredDirs).toEqual([{ path: "frontend/.workflow", sizeBytes: expect.any(Number), isCache: false, isMoved: true }]);
+    expect(checked.ignoredDirs).toEqual([{ path: "frontend/.evolve", sizeBytes: expect.any(Number), isCache: false, isMoved: true }]);
     await expectRefused({ ...confirming(checked), confirmedIgnoredDirs: [] }, { needsConfirm: ["ignored_files"] });
-    expect(await readTree(repoPath("frontend", ".workflow"))).toEqual(before);
+    expect(await readTree(repoPath("frontend", ".evolve"))).toEqual(before);
     expect(await quarantined()).toEqual([]);
 
     const finished = await removeAll();
     await expectRemoved(finished);
     const [stowed] = await quarantineOf("work2-frontend");
-    expect(await readTree(path.join(stowed, ".workflow"))).toEqual(before);
-    expect(await sessionsIn(stowed)).toEqual(["s-repo"]);
-    expect(stepOf(finished, "frontend")).toMatchObject({ status: "done", message: `已删除，.workflow 已移到待清理目录：${stowed}` });
+    expect(await readTree(path.join(stowed, ".evolve"))).toEqual(before);
+    expect(stepOf(finished, "frontend")).toMatchObject({ status: "done", message: `已删除，.evolve 已移到待清理目录：${stowed}` });
     expect(stepOf(finished, "backend")).toMatchObject({ status: "done", message: "已删除" });
     await rebuild();
   });
 
-  it("N-03 只忽略了 .workflow/sessions/：sessions 移到隔离目录的相同位置并能列出原 Session，被跟踪的文件不移动", async () => {
-    await useMaestro();
-    const sha = await commit("frontend", ".workflow/specs/a.md");
-    await seedRepo("frontend", ".workflow/sessions/");
-    const before = await readTree(repoPath("frontend", ".workflow", "sessions"));
-    expect((await remove()).ignoredDirs.map(({ path: dir }) => dir)).toEqual(["frontend/.workflow/sessions"]);
+  it("N-03 只忽略了 .evolve/sessions/：sessions 移到隔离目录的相同位置并能列出原 Session，被跟踪的文件不移动", async () => {
+    await useEvolve();
+    const sha = await commit("frontend", ".evolve/config.json");
+    await seedRepo("frontend", ".evolve/sessions/");
+    const before = await readTree(repoPath("frontend", ".evolve", "sessions"));
+    expect((await remove()).ignoredDirs.map(({ path: dir }) => dir)).toEqual(["frontend/.evolve/sessions"]);
     await expectRemoved(await removeAll());
     const [stowed] = await quarantineOf("work2-frontend");
-    expect(await readdir(path.join(stowed, ".workflow"))).toEqual(["sessions"]);
-    expect(await readTree(path.join(stowed, ".workflow", "sessions"))).toEqual(before);
-    expect(await sessionsIn(stowed)).toEqual(["s-repo"]);
-    expect(await git(harness.fixture.mainRepo("frontend"), "show", `${sha}:.workflow/specs/a.md`)).toBe(".workflow/specs/a.md");
+    expect(await readdir(path.join(stowed, ".evolve"))).toEqual(["sessions"]);
+    expect(await readTree(path.join(stowed, ".evolve", "sessions"))).toEqual(before);
+    expect(await git(harness.fixture.mainRepo("frontend"), "show", `${sha}:.evolve/config.json`)).toBe(".evolve/config.json");
   });
 
-  it("N-03 忽略 .workflow/* 而第二个目录改名失败：不移除该仓并写明已移走的位置，排除原因后继续拆除，两个目录都在隔离区", async () => {
-    await useMaestro();
-    await seedRepo("frontend", ".workflow/*");
-    await writeFiles({ [repoPath("frontend", ".workflow", "knowhow", "k.md")]: "条目" });
-    const [knowhow, sessions] = await Promise.all(["knowhow", "sessions"].map((name) => readTree(repoPath("frontend", ".workflow", name))));
-    faults.rename = (source) => source === repoPath("frontend", ".workflow", "sessions");
+  it("N-03 忽略 .evolve/* 而第二个目录改名失败：不移除该仓并写明已移走的位置，排除原因后继续拆除，两个目录都在隔离区", async () => {
+    await useEvolve();
+    await seedRepo("frontend", ".evolve/*");
+    await writeFiles({ [repoPath("frontend", ".evolve", "memory", "k.md")]: "条目" });
+    const [memory, sessions] = await Promise.all(["memory", "sessions"].map((name) => readTree(repoPath("frontend", ".evolve", name))));
+    faults.rename = (source) => source === repoPath("frontend", ".evolve", "sessions");
     const finished = await removeAll();
     expect(finished).toMatchObject({ snapshot: { status: "failed" }, holder: null, state: "removing" });
     expect(removedRepos()).toEqual(["backend"]);
     const [first] = await quarantineOf("work2-frontend");
     const { status, message = "" } = stepOf(finished, "frontend") ?? {};
     expect(status).toBe("failed");
-    expect(message).toMatch(/^\.workflow 未移到待清理目录，未删除该仓库：.*EXDEV/);
+    expect(message).toMatch(/^知识目录未移到待清理目录，未删除该仓库：.*EXDEV/);
     expect(message.endsWith(`；已移走的在 ${first}`)).toBe(true);
-    expect(await readTree(repoPath("frontend", ".workflow", "sessions"))).toEqual(sessions);
+    expect(await readTree(repoPath("frontend", ".evolve", "sessions"))).toEqual(sessions);
     expect(await registeredRepos()).toEqual(["frontend", "middleware"]);
 
     faults.rename = undefined;
     await expectRemoved(await removeAll());
     const [, second] = await quarantineOf("work2-frontend", 2);
-    expect(await readTree(path.join(first, ".workflow"))).toEqual({ "knowhow/k.md": knowhow["k.md"] });
-    expect(await readTree(path.join(second, ".workflow", "sessions"))).toEqual(sessions);
-    expect(await sessionsIn(second)).toEqual(["s-repo"]);
+    expect(await readTree(path.join(first, ".evolve"))).toEqual({ "memory/k.md": memory["k.md"] });
+    expect(await readTree(path.join(second, ".evolve", "sessions"))).toEqual(sessions);
   });
 
-  it("N-03 子仓的 .workflow 改名失败：没有执行 git worktree remove，没有留下空的隔离目录，排除原因后继续拆除完成", async () => {
-    await useMaestro();
+  it("N-03 子仓的 .evolve 改名失败：没有执行 git worktree remove，没有留下空的隔离目录，排除原因后继续拆除完成", async () => {
+    await useEvolve();
     await seedRepo();
-    const before = await readTree(repoPath("frontend", ".workflow"));
-    faults.rename = (source) => source === repoPath("frontend", ".workflow");
+    const before = await readTree(repoPath("frontend", ".evolve"));
+    faults.rename = (source) => source === repoPath("frontend", ".evolve");
     const finished = await removeAll();
     expect(finished).toMatchObject({ snapshot: { status: "failed" }, holder: null, state: "removing" });
     expect(removedRepos()).toEqual(["backend"]);
-    expect(stepOf(finished, "frontend")).toMatchObject({ status: "failed", message: expect.stringMatching(/^\.workflow 未移到待清理目录，未删除该仓库：.*然后重试$/) });
+    expect(stepOf(finished, "frontend")).toMatchObject({ status: "failed", message: expect.stringMatching(/^知识目录未移到待清理目录，未删除该仓库：.*然后重试$/) });
     expect(deskMessages(finished).at(-1)).toMatch(/^已删除：backend；未删除：frontend、middleware。只能继续删除/);
-    expect(await readTree(repoPath("frontend", ".workflow"))).toEqual(before);
-    expect(existsSync(workflowOf())).toBe(true);
+    expect(await readTree(repoPath("frontend", ".evolve"))).toEqual(before);
+    expect(existsSync(stateOf())).toBe(true);
     expect(await quarantined()).toEqual([]);
 
     faults.rename = undefined;
     await expectRemoved(await removeAll());
     const [stowed] = await quarantineOf("work2-frontend");
-    expect(await readTree(path.join(stowed, ".workflow"))).toEqual(before);
+    expect(await readTree(path.join(stowed, ".evolve"))).toEqual(before);
   });
 
-  it("N-03 子仓的 .workflow 移走之后第 2 个仓移除失败：说明中有新位置，继续拆除时没有它也能完成，不重复移动", async () => {
-    await useMaestro();
+  it("N-03 子仓的 .evolve 移走之后第 2 个仓移除失败：说明中有新位置，继续拆除时没有它也能完成，不重复移动", async () => {
+    await useEvolve();
     await seedRepo();
     onNth(["worktree", "remove"], 2, () => "fail");
     const finished = await removeAll();
     expect(finished).toMatchObject({ snapshot: { status: "failed" }, holder: null, state: "removing" });
     const stowed = await quarantineOf("work2-frontend");
-    expect(stepOf(finished, "frontend")).toMatchObject({ status: "failed", message: `模拟失败；.workflow 已移到待清理目录：${stowed[0]}` });
-    expect(existsSync(workflowOf())).toBe(true); // 书桌自己的要等全部子仓移除之后
+    expect(stepOf(finished, "frontend")).toMatchObject({ status: "failed", message: `模拟失败；.evolve 已移到待清理目录：${stowed[0]}` });
+    expect(existsSync(stateOf())).toBe(true); // 书桌自己的要等全部子仓移除之后
 
     const again = await removeAll();
     await expectRemoved(again);
@@ -1946,53 +1947,52 @@ describe("经验、.workflow 与旧任务文件", () => {
 
   it.each<[string, () => Promise<unknown>]>([
     ["是 symlink", async () => {
-      await ignoreInRepo("frontend", ".workflow");
-      await symlink(path.join(harness.fixture.mainDesk, ".workflow"), repoPath("frontend", ".workflow"));
+      await ignoreInRepo("frontend", ".evolve");
+      await symlink(path.join(harness.fixture.mainDesk, ".evolve"), repoPath("frontend", ".evolve"));
     }],
-    ["全部被跟踪", () => commit("frontend", ".workflow/specs/a.md")],
-  ])("N-03 子仓的 .workflow %s时不移动，也不停止搜索进程", async (_title, create) => {
-    await useMaestro();
-    await writeFile(path.join(harness.fixture.mainDesk, ".workflow", "search-daemon.json"), "{}");
+    ["全部被跟踪", () => commit("frontend", ".evolve/config.json")],
+  ])("N-03 子仓的 .evolve %s时不移动", async (_title, create) => {
+    await useEvolve();
+    await writeFiles({ [path.join(harness.fixture.mainDesk, ".evolve", "a")]: "主工作区的" });
     await create();
     const finished = await removeAll();
     await expectRemoved(finished);
     expect(stepOf(finished, "frontend")).toMatchObject({ message: "已删除" });
     await quarantineOf("work2-frontend", 0);
-    expect(await stopCalls()).toEqual([]);
-    expect(existsSync(path.join(harness.fixture.mainDesk, ".workflow", "search-daemon.json"))).toBe(true);
+    expect(await readTree(path.join(harness.fixture.mainDesk, ".evolve"))).toHaveProperty("a");
   });
 
   it("N-03 名称在缓存名单中的目录照旧直接删除，不移动", async () => {
-    await useMaestro();
+    await useEvolve();
     await setPool((pool) => void pool.cacheDirNames.push("cache"));
-    await seedRepo("frontend", ".workflow/*");
-    await writeFiles({ [repoPath("frontend", ".workflow", "cache", "a")]: "a" });
+    await seedRepo("frontend", ".evolve/*");
+    await writeFiles({ [repoPath("frontend", ".evolve", "cache", "a")]: "a" });
     await expectRemoved(await removeAll());
     const [stowed] = await quarantineOf("work2-frontend");
-    expect(await readdir(path.join(stowed, ".workflow"))).toEqual(["sessions"]);
+    expect(await readdir(path.join(stowed, ".evolve"))).toEqual(["sessions"]);
   });
 
-  it("N-03 确认过、job 开头不在清单中的 .workflow 在移除之前又出现：不移除该仓，内容仍在，重新拆除后移入隔离区", async () => {
-    await useMaestro();
+  it("N-03 确认过、job 开头不在清单中的 .evolve 在移除之前又出现：不移除该仓，内容仍在，重新拆除后移入隔离区", async () => {
+    await useEvolve();
     await seedRepo("backend");
     harness.paseo.addWorkspace(harness.deskPath("work2"));
-    const before = await readTree(repoPath("backend", ".workflow"));
-    afterArchive(() => rename(repoPath("backend", ".workflow"), awayPath("backend-workflow")));
-    onNth(["update-ref"], 3, () => rename(awayPath("backend-workflow"), repoPath("backend", ".workflow")));
+    const before = await readTree(repoPath("backend", ".evolve"));
+    afterArchive(() => rename(repoPath("backend", ".evolve"), awayPath("backend-state")));
+    onNth(["update-ref"], 3, () => rename(awayPath("backend-state"), repoPath("backend", ".evolve")));
     const finished = await removeAll();
     await expectUntouched(finished);
     expect(finished.snapshot.needsConfirm).toEqual(["ignored_files"]);
-    expect(stepOf(finished, "backend")).toMatchObject({ status: "failed", message: "删除前又出现已不在清单中的目录：backend/.workflow" });
-    expect(await readTree(repoPath("backend", ".workflow"))).toEqual(before);
+    expect(stepOf(finished, "backend")).toMatchObject({ status: "failed", message: "删除前又出现已不在清单中的目录：backend/.evolve" });
+    expect(await readTree(repoPath("backend", ".evolve"))).toEqual(before);
     await expectRemoved(await removeAll());
     const [stowed] = await quarantineOf("work2-backend");
-    expect(await readTree(path.join(stowed, ".workflow"))).toEqual(before);
+    expect(await readTree(path.join(stowed, ".evolve"))).toEqual(before);
   });
 
-  it("N-03 job 开头列出的 .workflow 在移除之前被用户移走：没有要保管的内容，照常完成", async () => {
-    await useMaestro();
+  it("N-03 job 开头列出的 .evolve 在移除之前被用户移走：没有要保管的内容，照常完成", async () => {
+    await useEvolve();
     await seedRepo("backend");
-    onNth(["update-ref"], 3, () => rename(repoPath("backend", ".workflow"), awayPath("backend-workflow")));
+    onNth(["update-ref"], 3, () => rename(repoPath("backend", ".evolve"), awayPath("backend-state")));
     const finished = await removeAll();
     await expectRemoved(finished);
     expect(stepOf(finished, "backend")).toMatchObject({ status: "done", message: "已删除" });
@@ -2009,14 +2009,13 @@ describe("经验、.workflow 与旧任务文件", () => {
   const addCacheName = (name: string): Promise<void> => setPool((pool) => void pool.cacheDirNames.push(name));
 
   it.each<[string, { pattern: string; dir: string; change: () => Promise<void> }]>([
-    ["引擎改为 none", { pattern: ".workflow/", dir: ".workflow", change: () => setEngine("none") }],
-    [".workflow 加入缓存名单", { pattern: ".workflow/", dir: ".workflow", change: () => addCacheName(".workflow") }],
-    ["sessions 加入缓存名单", { pattern: ".workflow/*", dir: ".workflow/sessions", change: () => addCacheName("sessions") }],
+    [".evolve 加入缓存名单", { pattern: ".evolve/", dir: ".evolve", change: () => addCacheName(".evolve") }],
+    ["sessions 加入缓存名单", { pattern: ".evolve/*", dir: ".evolve/sessions", change: () => addCacheName("sessions") }],
   ])("N-03 确认移走之后%s：返回 needsConfirm 与新的清单，目录仍在；按新的清单重新确认后才删除", async (_title, { pattern, dir, change }) => {
-    await useMaestro();
+    await useEvolve();
     await seedRepo("frontend", pattern);
     const checked = await remove();
-    expect(checked).toMatchObject({ movesWorkflow: true, ignoredDirs: [{ path: `frontend/${dir}`, isMoved: true }] });
+    expect(checked).toMatchObject({ ignoredDirs: [{ path: `frontend/${dir}`, isMoved: true }] });
     const before = await readTree(repoPath("frontend", dir));
     await change();
     const refused = await expectRefused(confirmingMoved(checked), { needsConfirm: ["ignored_files"] });
@@ -2030,153 +2029,106 @@ describe("经验、.workflow 与旧任务文件", () => {
     await quarantineOf("work2-frontend", 0);
   });
 
-  const SETTINGS: Array<[string, () => Promise<void>]> = [["引擎为 none", () => setEngine("none")], [".workflow 在缓存名单中", () => addCacheName(".workflow")]];
   /** 末尾为中止时已写的 rescue ref 条数：开头就中止的还没有写。 */
   const MOMENTS: Array<[string, (inject: () => Promise<unknown>) => void, number]> = [
     ["job 开头", afterArchive, 0], ["删除该仓库之前的复查时", (inject) => onNth(["update-ref"], 3, inject), REPOS.length],
   ];
-  it.each(SETTINGS.flatMap(([setting, change]) => MOMENTS.map(([moment, during, saved]) => ({ setting, change, moment, during, saved }))))(
-    "N-03 $setting，确认过移走的 .workflow 到$moment才出现：没有移除任何仓，目录仍在，state 恢复为 ready",
-    async ({ change, during, saved }) => {
-      await useMaestro();
+  it.each(MOMENTS)(
+    "N-03 .evolve 加入缓存名单，确认过移走的到%s才出现：没有移除任何仓，目录仍在，state 恢复为 ready",
+    async (_title, during, saved) => {
+      await useEvolve();
       await seedRepo("backend");
       harness.paseo.addWorkspace(harness.deskPath("work2"));
-      const before = await readTree(repoPath("backend", ".workflow"));
+      const before = await readTree(repoPath("backend", ".evolve"));
       const input = confirmingMoved(await remove());
-      await change();
-      await rename(repoPath("backend", ".workflow"), awayPath("backend-workflow"));
-      during(() => rename(awayPath("backend-workflow"), repoPath("backend", ".workflow")));
+      await addCacheName(".evolve");
+      await rename(repoPath("backend", ".evolve"), awayPath("backend-state"));
+      during(() => rename(awayPath("backend-state"), repoPath("backend", ".evolve")));
       const finished = await finish((await remove(input)).jobId ?? "");
       await expectUntouched(finished);
       expect(finished.snapshot.needsConfirm).toEqual(["ignored_files"]);
       expect(callsOf("update-ref")).toHaveLength(saved);
       const messages = finished.snapshot.steps.map(({ message = "" }) => message);
-      expect(messages).toContainEqual(expect.stringContaining("：backend/.workflow（确认时会移到待清理目录，现在会直接删除）"));
-      expect(await readTree(repoPath("backend", ".workflow"))).toEqual(before);
+      expect(messages).toContainEqual(expect.stringContaining("：backend/.evolve（确认时会移到待清理目录，现在会直接删除）"));
+      expect(await readTree(repoPath("backend", ".evolve"))).toEqual(before);
     },
   );
 
   it("N-03 旧客户端不传 confirmedMovedDirs 时不核对，按当前设置执行", async () => {
-    await useMaestro();
+    await useEvolve();
     await seedRepo();
     const input = confirming(await remove());
-    await addCacheName(".workflow");
+    await addCacheName(".evolve");
     await expectRemoved(await finish((await remove(input)).jobId ?? ""));
     await quarantineOf("work2-frontend", 0);
   });
 
-  it("N-03 确认删除之后引擎改为 maestro：照常移入隔离区", async () => {
-    await useMaestro();
+  it("N-03 确认删除之后从缓存名单中去掉：照常移入隔离区", async () => {
+    await useEvolve();
     await seedRepo();
-    await setEngine("none");
-    const before = await readTree(repoPath("frontend", ".workflow"));
+    await addCacheName(".evolve");
+    const before = await readTree(repoPath("frontend", ".evolve"));
     const checked = await remove();
-    expect(checked).not.toHaveProperty("movesWorkflow");
     expect(checked.ignoredDirs[0]).not.toHaveProperty("isMoved");
-    await setEngine("maestro");
-    await expectRemoved(await finish((await remove(confirmingMoved(checked))).jobId ?? ""));
+    await setPool((pool) => void pool.cacheDirNames.pop());
+    const input = { ...confirmingMoved(checked), confirmedIgnoredDirs: ["frontend/.evolve"] };
+    await expectRemoved(await finish((await remove(input)).jobId ?? ""));
     const [stowed] = await quarantineOf("work2-frontend");
-    expect(await readTree(path.join(stowed, ".workflow"))).toEqual(before);
+    expect(await readTree(path.join(stowed, ".evolve"))).toEqual(before);
   });
 
   it("N-03 job 启动之后才改设置：仍按启动时的设置移入隔离区", async () => {
-    await useMaestro();
+    await useEvolve();
     await seedRepo();
     const input = confirmingMoved(await remove());
     onNth(["update-ref"], 1, async () => {
       await setEngine("none");
-      await addCacheName(".workflow");
+      await addCacheName(".evolve");
     });
     await expectRemoved(await finish((await remove(input)).jobId ?? ""));
     await quarantineOf("work2-frontend");
     await quarantineOf("work2");
   });
 
-  // ---- N-05 收集 ----
+  // ---- N-05 没有提到主书桌的提案 ----
 
-  it("N-05 根目录与子仓各有 1 条待审：检查之前已收进主书桌的待审区，只有一条不带 repo 的 done", async () => {
-    await useMaestro();
+  it("N-05 预检写明根目录与子仓中各有几条没有提到主书桌，不需要确认；删除之后提案库在待清理目录中", async () => {
+    await useEvolve();
     await seedRepo();
-    harness.paseo.addWorkspace(harness.deskPath("work2"));
-    let atInspect: string[] | undefined;
-    afterArchive(async () => {
-      atInspect = await inboxTitles();
-    });
-    const finished = await removeAll();
-    await expectRemoved(finished);
-    expect(atInspect).toEqual(["根目录", "仓库"]);
-    expect(await inboxTitles()).toEqual(["根目录", "仓库"]);
-    expect(finished.snapshot.steps.filter(({ repo, message }) => repo === undefined && message?.includes("条知识"))).toEqual([collected(2)]);
-  });
-
-  it("N-05 收集期间子仓出现新提交时仍返回 head_changed，没有移除任何仓，.workflow 不动", async () => {
-    await useMaestro();
-    await seedRepo();
-    const before = [await readTree(workflowOf()), await readTree(repoPath("frontend", ".workflow"))];
-    const jobInput = confirming(await remove());
-    await fake.before("knowledge review", { cwd: repoPath("frontend"), args: ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "late"] });
-    const finished = await finish((await remove(jobInput)).jobId ?? "");
-    await expectUntouched(finished);
-    expect(finished.snapshot.blockedReason).toBe("head_changed");
-    expect(callsOf("update-ref")).toEqual([]);
-    expect([await readTree(workflowOf()), await readTree(repoPath("frontend", ".workflow"))]).toEqual(before);
-    expect(await quarantined()).toEqual([]);
-  });
-
-  it.each<[string, Parameters<typeof createHarness>[0], () => Promise<void>, string]>([
-    ["不存在", { maestroPath: "/nonexistent/maestro" }, async () => undefined, "找不到 maestro"],
-    ["挂起", { maestroTimeoutMs: 1_000 }, () => fake.fail("session list", "hang"), "超时"],
-    ["退出码为 1", {}, () => fake.fail("knowledge review", "exit1"), "模拟失败"],
-  ])("N-05 maestro %s时照常拆除成功，收集只记为 skipped，没有收完的经验在隔离区", async (_title, options, breakMaestro, reason) => {
-    await useMaestro(options);
-    await seedRepo();
-    await breakMaestro();
-    const finished = await removeAll();
-    await expectRemoved(finished);
-    expect(finished.snapshot.steps.find(({ repo }) => repo === undefined)).toEqual({
-      desk: "work2", status: "skipped", message: expect.stringMatching(new RegExp(`^知识未收集完：.*${reason}`, "s")),
-    });
-    expect(deskMessages(finished)[0]).toContain("之后可用「收集知识」补充收集，但仓库中被 Git 跟踪或单独忽略的文件不会移到待清理目录，无法补充收集");
-    for (const [owner, session] of [["work2", "s-root"], ["work2-frontend", "s-repo"]]) {
+    await seedProposals(harness.deskPath("work2"), "pending", "applied", "applying");
+    const checked = await remove();
+    expect(checked.pendingNote).toBe("work2 中有 2 条没有提到主工作区的待审知识；work2/frontend 中有 1 条没有提到主工作区的待审知识。需要的请先提到主工作区，删除后只留在下面清单所写的位置");
+    expect(checked.needsConfirm).toEqual(["ignored_files", "stale_base"]);
+    await expectRemoved(await removeAll());
+    for (const owner of ["work2", "work2-frontend"]) {
       const [stowed] = await quarantineOf(owner);
-      expect(existsSync(path.join(stowed, ".workflow", "sessions", session, "knowledge-delta.json"))).toBe(true);
+      expect(existsSync(path.join(stowed, ".evolve", "closeout.db"))).toBe(true);
     }
   });
 
-  it("N-05 移走 .workflow 时手动收集正在读该书桌：拆除照常完成，之后从隔离区补收", async () => {
-    await useMaestro();
-    // 自动收集读过之后才暂存的一条，只能靠手动收集
-    const late = (): Promise<string> => seedCandidate(harness.deskPath("work2"), "s-late", { title: "后来的" });
-    const { maestro } = harness.deps;
-    let resume = (): void => undefined;
-    const resumed = new Promise<void>((resolve) => (resume = resolve));
-    let isManual = false;
-    let isReading = false;
-    harness.deps.maestro = {
-      ...maestro,
-      async run(args, options) {
-        if (isManual && !isReading && options.cwd === harness.deskPath("work2")) {
-          isReading = true;
-          await resumed;
-        }
-        return maestro.run(args, options);
-      },
-    };
-    let manual: Promise<JobSnapshot> | undefined;
-    onNth(["update-ref"], 1, async () => {
-      await late();
-      isManual = true;
-      const { jobId } = await harness.call(knowledgeCollectRpc, { poolId: poolId() });
-      manual = harness.waitJob(jobId ?? "");
-      await vi.waitFor(() => expect(isReading).toBe(true));
-    });
+  it("N-05 都已写入时没有提示；没有提案库时不启动 evolve，也不会建一个", async () => {
+    await useEvolve();
+    await seedProposals(harness.deskPath("work2"), "applied");
+    expect((await remove()).pendingNote).toBeUndefined();
+    await rm(stateOf(), { recursive: true });
+    const { length } = harness.evolveCalls();
+    expect((await remove()).pendingNote).toBeUndefined();
+    expect(harness.evolveCalls()).toHaveLength(length);
+    expect(existsSync(stateOf())).toBe(false);
+  });
+
+  it.each<[string, Parameters<typeof createHarness>[0], () => Promise<void>, string]>([
+    ["不存在", { evolvePath: "/nonexistent/evolve" }, async () => undefined, "找不到 evolve"],
+    ["挂起", { evolveTimeoutMs: 1_000 }, () => fake.fail("kb changes", "hang"), "超时"],
+    ["退出码为 1", {}, () => fake.fail("kb changes", "exit1"), "模拟失败"],
+    ["输出不能识别", {}, () => fake.fail("kb changes", "garbage"), "输出无法识别"],
+  ])("N-05 evolve %s时写明没有读到，照常删除成功", async (_title, options, breakEvolve, reason) => {
+    await useEvolve(options);
+    await breakEvolve();
+    expect((await remove()).pendingNote).toMatch(new RegExp(`^work2 的待审知识读取失败：.*${reason}`, "s"));
     await expectRemoved(await removeAll());
-    resume();
-    expect((await manual)?.steps).toContainEqual({ desk: "work2", status: "failed", message: expect.stringContaining("目录不存在") });
-    expect(await inboxTitles()).toEqual(["根目录"]);
-    const { jobId } = await harness.call(knowledgeCollectRpc, { poolId: poolId() });
-    expect(await harness.waitJob(jobId ?? "")).toMatchObject({ status: "succeeded" });
-    expect(await inboxTitles()).toEqual(["根目录", "后来的"]);
+    const [stowed] = await quarantineOf("work2");
+    expect(existsSync(path.join(stowed, ".evolve", "closeout.db"))).toBe(true);
   });
 
   // ---- 旧版的任务文件 ----
@@ -2190,14 +2142,14 @@ describe("经验、.workflow 与旧任务文件", () => {
   }
 
   it("没有改动过的旧任务文件随书桌一起删除，同一编号可以重新建桌", async () => {
-    await useMaestro();
+    await useEvolve();
     await seedLegacy();
     await expectRemoved(await removeAll());
     await rebuild();
   });
 
   it("手改过的旧任务文件与另存的副本保留，并列在剩余内容中；没有改动过的照常删除", async () => {
-    await useMaestro();
+    await useEvolve();
     await seedLegacy();
     const [board, slot] = LEGACY.map((name) => path.join(harness.deskPath("work2"), name));
     const edited = path.join(harness.deskPath("work2"), "POLYDESK_BOARD.edited-20260101T000000000Z.md");
@@ -2211,7 +2163,7 @@ describe("经验、.workflow 与旧任务文件", () => {
   });
 
   it("书桌目录是 symlink 时，不动指向处的旧任务文件", async () => {
-    await useMaestro();
+    await useEvolve();
     for (const repo of REPOS) await git(harness.fixture.mainRepo(repo), "worktree", "remove", repoPath(repo));
     await rename(harness.deskPath("work2"), awayPath("work2"));
     await symlink(awayPath("work2"), harness.deskPath("work2"));
@@ -2221,7 +2173,7 @@ describe("经验、.workflow 与旧任务文件", () => {
   });
 
   it("删除书桌记录失败时 state 仍为 removing；继续拆除后完成", async () => {
-    await useMaestro();
+    await useEvolve();
     harness.failRegistryWrite(2);
     expect(await removeAll()).toMatchObject({ snapshot: { status: "failed" }, state: "removing" });
     await expectRemoved(await removeAll());
@@ -2236,13 +2188,13 @@ describe("经验、.workflow 与旧任务文件", () => {
     }],
     ["rescue ref 写入失败", () => onNth(["update-ref"], 2, () => "fail")],
     ["复查发现新提交", () => afterArchive(() => commit("backend", "late.txt"))],
-  ])("%s而中止之后，.workflow、旧任务文件与旧的 tasks 都不变", async (_title, breakRemoval) => {
-    await useMaestro();
+  ])("%s而中止之后，.evolve、旧任务文件与旧的 tasks 都不变", async (_title, breakRemoval) => {
+    await useEvolve();
     await seedRepo();
     await seedLegacy();
     harness.paseo.addWorkspace(harness.deskPath("work2"));
     const readState = async () => ({
-      trees: await Promise.all([workflowOf(), repoPath("frontend", ".workflow")].map(readTree)),
+      trees: await Promise.all([stateOf(), repoPath("frontend", ".evolve")].map(readTree)),
       legacy: await Promise.all(LEGACY.map((name) => readFile(path.join(harness.deskPath("work2"), name), "utf8"))),
       tasks: (JSON.parse(await registryText()) as { pools: Array<{ tasks: unknown }> }).pools[0].tasks,
     });
@@ -2267,7 +2219,7 @@ describe("经验、.workflow 与旧任务文件", () => {
       });
     }],
   ])("%s之后恢复原来的状态", async (_title, breakRemoval) => {
-    await useMaestro();
+    await useEvolve();
     harness.paseo.addWorkspace(harness.deskPath("work2"));
     let isRemoving = false;
     const jobInput = confirming(await remove());

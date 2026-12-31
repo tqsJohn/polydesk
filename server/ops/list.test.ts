@@ -42,7 +42,7 @@ describe("listPools", () => {
     const run = (): Promise<void> => new Promise((resolve) => {
       release = resolve;
     });
-    const jobId = harness.deps.jobs.start({ poolId: pool.id, kind: "collect", steps: [], leases: [], run });
+    const jobId = harness.deps.jobs.start({ poolId: pool.id, kind: "fetch-all", steps: [], leases: [], run });
     const running = async () => (await harness.call(listPoolsRpc, {})).pools[0].runningJobIds;
     expect(await running()).toEqual([jobId]);
     release();
@@ -53,21 +53,19 @@ describe("listPools", () => {
   it("建立代码索引没有全部成功时一直列出那一次，之后成功的就不再列出", async () => {
     const { id } = await harness.registerPool();
     await harness.seedDesk("work2");
-    await mkdir(path.join(harness.deskPath("work2"), ".workflow"));
-    await harness.deps.registry.mutate((draft) => void (draft.pools[0].knowledgeEngine = "maestro"));
+    await harness.deps.registry.mutate((draft) => void (draft.pools[0].knowledgeEngine = "evolve"));
     const failed = async () => (await harness.call(listPoolsRpc, {})).pools[0].failedIndexJobId;
     const sync = async (): Promise<void> => {
       await harness.deps.codeIndex.request(harness.deps.registry.read().pools[0].id, ["work2"]);
       await harness.waitIndex();
     };
     expect(await failed()).toBeUndefined();
-    await sync(); // 找不到 maestro
+    await sync(); // 找不到 evolve
     const first = await failed();
     expect(harness.deps.jobs.get(first ?? "")).toMatchObject({ kind: "index", status: "failed" });
     await sync();
     expect(await failed()).not.toBe(first);
-    const { maestro } = harness.deps;
-    harness.deps.maestro = { ...maestro, run: async () => ({ ok: true, code: 0, stdout: "", stderr: "", timedOut: false, message: "" }) };
+    harness.deps.evolve = { run: async () => ({ ok: true, code: 0, stdout: "", stderr: "", timedOut: false, message: "" }) };
     await sync();
     expect((await harness.call(listPoolsRpc, {})).pools.find((pool) => pool.id === id)).not.toHaveProperty("failedIndexJobId");
   });
@@ -75,9 +73,8 @@ describe("listPools", () => {
   it("关闭失败的进度卡之后，重新读取时不再列出；registry 不受影响", async () => {
     await harness.registerPool();
     await harness.seedDesk("work2");
-    await mkdir(path.join(harness.deskPath("work2"), ".workflow"));
-    await harness.deps.registry.mutate((draft) => void (draft.pools[0].knowledgeEngine = "maestro"));
-    await harness.deps.codeIndex.request(harness.deps.registry.read().pools[0].id, ["work2"]); // 找不到 maestro
+    await harness.deps.registry.mutate((draft) => void (draft.pools[0].knowledgeEngine = "evolve"));
+    await harness.deps.codeIndex.request(harness.deps.registry.read().pools[0].id, ["work2"]); // 找不到 evolve
     await harness.waitIndex();
     const failed = async () => (await harness.call(listPoolsRpc, {})).pools[0].failedIndexJobId;
     const jobId = await failed();
@@ -113,9 +110,18 @@ describe("listPools", () => {
 
     it("返回知识设置", async () => {
       await harness.registerPool();
-      const settings = { knowledgeEngine: "maestro" as const, knowledgeSources: [{ name: "old", path: "/srv/old" }] };
+      await harness.deps.registry.mutate((draft) => void (draft.pools[0].knowledgeEngine = "evolve"));
+      expect(await listed()).toMatchObject({ knowledgeEngine: "evolve" });
+    });
+
+    it("旧版的 maestro 设置照常返回，页面据此提示重新选择；它的知识来源不返回，registry 中仍保留", async () => {
+      await harness.registerPool();
+      const settings = { knowledgeEngine: "maestro", knowledgeSources: [{ name: "old", path: "/srv/old" }] };
       await harness.deps.registry.mutate((draft) => void Object.assign(draft.pools[0], settings));
-      expect(await listed()).toMatchObject(settings);
+      const summary = await listed();
+      expect(summary.knowledgeEngine).toBe("maestro");
+      expect(summary).not.toHaveProperty("knowledgeSources");
+      expect(JSON.parse(await readFile(registryPath(), "utf8")).pools[0]).toMatchObject(settings);
     });
 
     it("没有知识设置、没有旧版的任务文件时不出现这些字段", async () => {

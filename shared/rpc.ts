@@ -22,18 +22,15 @@ export type DeskHealth = z.infer<typeof deskHealthSchema>;
 export const deskStateSchema = z.enum(["creating", "ready", "removing"]);
 export type DeskState = z.infer<typeof deskStateSchema>;
 
-export const jobKindSchema = z.enum(["expand", "fetch-all", "start-task", "reset", "remove", "collect", "index", "open-branch"]);
+export const jobKindSchema = z.enum(["expand", "fetch-all", "start-task", "reset", "remove", "index", "open-branch"]);
 export type JobKind = z.infer<typeof jobKindSchema>;
 
-export const knowledgeEngineSchema = z.enum(["none", "maestro", "evolve"]); // 缺失即 "none"；"evolve" 延后，注册时不接受
+export const knowledgeEngineSchema = z.enum(["none", "maestro", "evolve"]); // 缺失即 "none"；"maestro" 是 1.x 的旧值，只为读取旧数据保留，等同于没有启用，注册时不接受
 export type KnowledgeEngine = z.infer<typeof knowledgeEngineSchema>;
 
 // ---- 共享对象 ----
 export const repoConfigSchema = z.object({ name: z.string(), defaultRef: z.string() });
 export type RepoConfig = z.infer<typeof repoConfigSchema>;
-
-export const knowledgeSourceSchema = z.object({ name: z.string(), path: z.string() });
-export type KnowledgeSource = z.infer<typeof knowledgeSourceSchema>;
 
 export const jobStepSchema = z.object({
   desk: z.string(),
@@ -89,7 +86,6 @@ export const poolSummarySchema = z.object({
   copyIgnoredFiles: z.array(z.string()),
   cacheDirNames: z.array(z.string()),
   knowledgeEngine: knowledgeEngineSchema.optional(),
-  knowledgeSources: z.array(knowledgeSourceSchema).optional(),
   desks: z.array(deskSummarySchema),
   quarantine: z.array(z.object({ path: z.string(), createdAt: z.string() })),
   keptTaskFiles: z.array(z.string()).optional(), // 旧版的任务文件中没有自动删除的，绝对路径；没有时省略
@@ -161,8 +157,7 @@ export const registerPoolRpc = defineRpc({
     copyIgnoredFiles: z.array(z.string()).optional(),
     cacheDirNames: z.array(z.string()).optional(),
     repos: z.array(repoConfigSchema).optional(),
-    knowledgeEngine: knowledgeEngineSchema.exclude(["evolve"]).optional(),
-    knowledgeSources: z.array(knowledgeSourceSchema).optional(),
+    knowledgeEngine: knowledgeEngineSchema.exclude(["maestro"]).optional(),
   }),
   output: z.object({
     ok: z.boolean(),
@@ -170,7 +165,7 @@ export const registerPoolRpc = defineRpc({
     existed: z.boolean().optional(), // 之前已添加，这次是更新设置
     discoveredRepos: z.array(discoveredRepoSchema),
     needsDefaultRef: z.array(z.string()),
-    maestroDetected: z.boolean().optional(), // 主书桌已有 .workflow/
+    wikiDetected: z.boolean().optional(), // 没有启用 Evolve，而主书桌已有 wiki/
     blockedReason: blockedReasonSchema.optional(),
     warnings: z.array(z.string()),
   }),
@@ -243,7 +238,7 @@ export const deskStatusRpc = defineRpc({
     activeJobId: z.string().optional(),
     lastFetchAt: z.string().optional(),
     viewing: z.string().optional(), // 只看不改时正在查看的分支
-    knowledgeStatus: z.object({ linked: z.boolean(), detail: z.string().optional() }).optional(), // 读取失败时省略，原因在 warnings 中
+    wikiStatus: z.object({ synced: z.boolean(), detail: z.string().optional() }).optional(), // 没有启用 Evolve、主书桌或读取失败时省略，失败的原因在 warnings 中
     repos: z.array(repoGitStatusSchema),
     warnings: z.array(z.string()),
     registryError: registryErrorSchema.optional(),
@@ -403,7 +398,8 @@ export const removeDeskRpc = defineRpc({
     ignoredDirs: z.array(z.object({
       path: z.string(), sizeBytes: z.number().nullable(), isCache: z.boolean(), isMoved: z.boolean().optional(), mark: z.string().optional(),
     })),
-    movesWorkflow: z.boolean().optional(), // 为 true 时先收集经验，并把书桌根目录的 .workflow 移入隔离区；省略即留在原处
+    movedRootItems: z.array(z.string()), // 书桌根目录中改名移入隔离区的，如 .evolve
+    pendingNote: z.string().optional(), // 该书桌中还有没有审核的 Wiki 提案，或无法读取；没有时省略
     otherWorkspaces: z.array(z.object({ workspaceId: z.string(), directory: z.string() })),
     archived: z.array(z.object({ workspaceId: z.string(), archivedAt: z.string().nullable() })),
   }),
@@ -437,29 +433,29 @@ export const resolveRescueRpc = defineRpc({
   }),
 });
 
-// 经验回流：待审条数读取失败或不可用时省略 pending、autoPending 与 instruction，由 detail 或 blockedReason 说明，不返回 0
+// 知识：审核在主书桌用 evolve 自己的界面进行，插件只显示条数与同步 wiki/。读不到时省略 pending，由 detail 或 blockedReason 说明，不返回 0
 export const knowledgeInboxRpc = defineRpc({
   name: "polydesk.knowledge.inbox",
-  input: z.object({ poolId: z.string(), includeAuto: z.boolean().optional() }),
+  input: z.object({ poolId: z.string() }),
   output: z.object({
-    pending: z.number().int().optional(), // 手动暂存的
-    autoPending: z.number().int().optional(), // 任务结束时自动暂存的，不含手动一类已有的
-    instruction: z.string().optional(), // 没有待审候选时为空字符串
-    mainWorkspaceId: z.string().optional(),
+    pending: z.number().int().optional(), // 主书桌中待审核的提案
+    strays: z.array(z.object({ place: z.string(), pending: z.number().int() })).optional(), // 没有提到主书桌的，place 如 work2 或 work2/frontend
+    outdated: z.array(z.string()).optional(), // wiki/ 与主书桌不同的书桌
+    command: z.string().optional(), // 打开审核界面的命令
     blockedReason: blockedReasonSchema.optional(),
     detail: z.string().optional(),
     warnings: z.array(z.string()),
   }),
 });
 
-export const knowledgeCollectRpc = defineRpc({
-  name: "polydesk.knowledge.collect",
+export const syncWikiRpc = defineRpc({
+  name: "polydesk.knowledge.sync-wiki",
   input: z.object({ poolId: z.string() }),
   output: z.object({
-    jobId: z.string().optional(), // 已有运行中的手动收集时为它的 jobId
+    synced: z.array(z.string()), // 这次更新了的书桌；已是最新的不在其中
     blockedReason: blockedReasonSchema.optional(),
-    detail: z.string().optional(),
-    warnings: z.array(z.string()),
+    detail: z.string().optional(), // 全部没有同步的原因
+    warnings: z.array(z.string()), // 逐张书桌的说明
   }),
 });
 

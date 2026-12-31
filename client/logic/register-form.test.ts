@@ -1,63 +1,44 @@
 import { describe, expect, it } from "vitest";
 import { type PoolSummary, registerPoolRpc } from "../../shared/rpc";
 import { blockedText } from "./messages";
-import { addedText, closesAfterSubmit, formProblem, orderRefs, parseSources, poolForm, registerLeftover, toRegisterInput, wrongField } from "./register-form";
+import { addedText, closesAfterSubmit, formProblem, orderRefs, poolForm, registerLeftover, toRegisterInput, wrongField } from "./register-form";
 
 const saved = (fields: Partial<PoolSummary> = {}): PoolSummary => ({
   id: "pool-1", name: "测试系统", rootDir: "/data/pool", mainDeskName: "work1", deskPrefix: "work", repos: [],
   syncFiles: [], copyIgnoredFiles: [], cacheDirNames: [], desks: [], quarantine: [], createdAt: "", updatedAt: "", ...fields,
 });
 const base = { name: "测试系统", rootDir: "/data/pool" };
-const old = { name: "old", path: "/data/old=1" };
 
-describe("知识引擎与来源", () => {
-  it("缺失与 evolve 都按不使用显示，来源每行一个", () => {
-    expect(poolForm(null)).toMatchObject({ knowledgeEngine: "none", knowledgeSources: "" });
-    expect(poolForm(saved({ knowledgeEngine: "evolve" })).knowledgeEngine).toBe("none");
-    expect(poolForm(saved({ knowledgeEngine: "maestro", knowledgeSources: [old, { name: "b", path: "/b" }] }))).toMatchObject({
-      knowledgeEngine: "maestro", knowledgeSources: "old=/data/old=1\nb=/b",
-    });
+describe("知识引擎", () => {
+  it("没有设置过的按不使用显示，其余照原样", () => {
+    expect(poolForm(null).knowledgeEngine).toBe("none");
+    expect(poolForm(saved()).knowledgeEngine).toBe("none");
+    for (const knowledgeEngine of ["evolve", "maestro"] as const) expect(poolForm(saved({ knowledgeEngine })).knowledgeEngine).toBe(knowledgeEngine);
   });
 
-  it("只在与已保存的不同时传这两个字段", () => {
-    const pool = saved({ knowledgeEngine: "maestro", knowledgeSources: [old] });
+  it("只在与已保存的不同时提交", () => {
+    const pool = saved({ knowledgeEngine: "evolve" });
+    expect(toRegisterInput(poolForm(pool), pool, {})).toEqual(base);
+    expect(toRegisterInput({ ...poolForm(pool), knowledgeEngine: "none" }, pool, {})).toEqual({ ...base, knowledgeEngine: "none" });
+    expect(toRegisterInput({ ...poolForm(null), ...base, knowledgeEngine: "evolve" }, null, {})).toEqual({ ...base, knowledgeEngine: "evolve" });
+  });
+
+  it("旧版的 maestro：没有重新选择时不提交，不妨碍修改其他设置", () => {
+    const pool = saved({ knowledgeEngine: "maestro" });
     const form = poolForm(pool);
-    expect(toRegisterInput(form, pool, {})).toEqual(base);
-    expect(toRegisterInput({ ...form, knowledgeSources: " old = /data/old=1 \n\n" }, pool, {})).toEqual(base);
-    expect(toRegisterInput({ ...form, knowledgeSources: "" }, pool, {})).toEqual({ ...base, knowledgeSources: [] });
-    expect(toRegisterInput({ ...form, knowledgeEngine: "none" }, pool, {})).toEqual({ ...base, knowledgeEngine: "none" });
-    const input = toRegisterInput({ ...poolForm(null), ...base, knowledgeEngine: "maestro", knowledgeSources: "old=/data/old=1" }, null, {});
-    expect(input).toEqual({ ...base, knowledgeEngine: "maestro", knowledgeSources: [old] });
-    expect(registerPoolRpc.input.parse(input)).toEqual(input);
-  });
-
-  it("不使用时来源不显示，也不检查、不提交", () => {
-    const form = { ...poolForm(saved()), knowledgeSources: "没有等号" };
-    expect(formProblem(form, saved())).toBeNull();
-    expect(toRegisterInput(form, saved(), {})).toEqual(base);
-  });
-
-  it.each(["没有等号", "=/data/old", "old=", " = "])("parseSources 不接受「%s」，formProblem 给出同样的说明", (line) => {
-    const parsed = parseSources(`a=/a\n${line}`);
-    expect(parsed).toEqual({ ok: false, message: `知识来源的格式应为 <名称>=<绝对路径>，以下一行不符合：${line.trim()}` });
-    const form = { ...poolForm(saved()), knowledgeEngine: "maestro" as const, knowledgeSources: line };
-    expect(formProblem(form, saved())).toContain("知识来源的格式应为 <名称>=<绝对路径>");
-  });
-
-  it("parseSources 按第一个等号拆分，忽略空行", () => {
-    expect(parseSources("old=/data/old=1\n\n b = /b ")).toEqual({ ok: true, sources: [old, { name: "b", path: "/b" }] });
-    expect(parseSources(" \n")).toEqual({ ok: true, sources: [] });
+    expect(toRegisterInput({ ...form, deskPrefix: "desk" }, pool, {})).toEqual({ ...base, deskPrefix: "desk" });
+    for (const knowledgeEngine of ["none", "evolve"] as const) expect(toRegisterInput({ ...form, knowledgeEngine }, pool, {})).toEqual({ ...base, knowledgeEngine });
   });
 });
 
 describe("closesAfterSubmit", () => {
   const output = { warnings: [], needsDefaultRef: [] };
 
-  it("新注册的系统可以开启 Maestro 时停留，保存设置时照常关闭", () => {
-    expect(closesAfterSubmit(true, { ...output, maestroDetected: true })).toBe(false);
-    expect(closesAfterSubmit(false, { ...output, maestroDetected: true })).toBe(true);
+  it("新注册的系统可以启用 Evolve 时停留，保存设置时照常关闭", () => {
+    expect(closesAfterSubmit(true, { ...output, wikiDetected: true })).toBe(false);
+    expect(closesAfterSubmit(false, { ...output, wikiDetected: true })).toBe(true);
     expect(closesAfterSubmit(true, output)).toBe(true);
-    expect(closesAfterSubmit(true, { ...output, maestroDetected: false })).toBe(true);
+    expect(closesAfterSubmit(true, { ...output, wikiDetected: false })).toBe(true);
     // 重复添加同一目录：填写的内容已覆盖原来的设置，要停留说明；修改设置时总是 existed
     expect(closesAfterSubmit(true, { ...output, existed: true })).toBe(false);
     expect(closesAfterSubmit(false, { ...output, existed: true })).toBe(true);
@@ -122,10 +103,10 @@ describe("registerLeftover", () => {
 
 describe("wrongField", () => {
   it("提交前就能发现的问题都指出是哪一项", () => {
-    const form = { ...poolForm(saved()), knowledgeEngine: "maestro" as const };
+    const form = poolForm(saved());
     const wrongOf = (fields: Partial<typeof form>) => wrongField(formProblem({ ...form, ...fields }, saved()) ?? "");
-    expect([wrongOf({ name: " " }), wrongOf({ rootDir: "" }), wrongOf({ deskPrefix: "" }), wrongOf({ knowledgeSources: "没有等号" })])
-      .toEqual(["name", "rootDir", "deskPrefix", "knowledgeSources"]);
+    expect([wrongOf({ name: " " }), wrongOf({ rootDir: "" }), wrongOf({ deskPrefix: "" })])
+      .toEqual(["name", "rootDir", "deskPrefix"]);
   });
 
   it("与输入框无关的不指出", () => {

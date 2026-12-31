@@ -1,159 +1,80 @@
-import { useContext, useEffect, useRef, useState } from "react";
-import { useAgent, useAgents, usePaseo, useRpc } from "@getpaseo/plugin/client";
-import { useToast } from "@getpaseo/plugin/client/ui";
+import { useState } from "react";
+import { useRpc } from "@getpaseo/plugin/client";
 import { View } from "react-native";
-import { knowledgeCollectRpc, knowledgeInboxRpc, type PoolSummary } from "../../shared/rpc";
-import { HostIdContext, useHostNavigation } from "../hooks/host";
+import { knowledgeInboxRpc, type PoolSummary, syncWikiRpc } from "../../shared/rpc";
 import { useSubmit } from "../hooks/submissions";
-import { useOpenDesk } from "../hooks/useOpenDesk";
+import { useCopy } from "../hooks/useCopy";
 import { useResource } from "../hooks/useResource";
-import { agentProvider, CREATED_TEXT } from "../logic/curate";
-import { inboxLines } from "../logic/knowledge";
-import { blockedText, errorText, thrownProblem } from "../logic/messages";
+import { inboxLines, REVIEW_NOTE, syncResult } from "../logic/knowledge";
+import { thrownProblem } from "../logic/messages";
 import type { UiTheme } from "../theme";
-import { Button, Label, Notice, Row } from "./controls";
-import { CurateDialog, type CurateRequest } from "./CurateDialog";
+import { Button, Label, Notice, Row, UiText } from "./controls";
 
 interface KnowledgeSectionProps {
   pool: PoolSummary;
   ui: UiTheme;
   /** 变化时重新读取。 */
   refreshKey: number;
-  /** 收集的进度由页面显示；不传时没有「收集经验」。 */
-  onCollectStarted?(jobId: string): void;
+  /** 同步之后调用，由它改变 refreshKey，并更新别处显示的 Wiki 状态。 */
+  onSynced(): void;
 }
 
-/** 一个系统的待审经验：条数、整理与收集。没有开启 Maestro 时不显示，也不读取。 */
+/** 一个项目的待审条数与 Wiki 同步。没有启用 Evolve 时不读取。 */
 export function KnowledgeSection(props: KnowledgeSectionProps) {
-  return props.pool.knowledgeEngine === "maestro" ? <InboxSummary {...props} /> : null;
+  const { pool, ui } = props;
+  if (pool.knowledgeEngine === "evolve") return <InboxSummary {...props} />;
+  if (pool.knowledgeEngine !== "maestro") return null;
+  return <Label ui={ui} tone="warning" testID={`polydesk-knowledge-legacy-${pool.name}`}>已不再支持 Maestro，知识功能已停用。改用 Evolve 的步骤见项目设置</Label>;
 }
 
-function InboxSummary({ pool, ui, refreshKey, onCollectStarted }: KnowledgeSectionProps) {
+function InboxSummary({ pool, ui, refreshKey, onSynced }: KnowledgeSectionProps) {
   const readInbox = useRpc(knowledgeInboxRpc);
+  const syncWiki = useRpc(syncWikiRpc);
+  const submit = useSubmit();
+  const { outcome, copy } = useCopy();
   const { data: output, error } = useResource(() => readInbox({ poolId: pool.id }), [pool.id, refreshKey]);
-  const { pending = 0, autoPending = 0 } = error === null && output !== null ? output : {};
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [result, setResult] = useState<{ text: string; lines: readonly string[]; isProblem: boolean } | null>(null);
+  const { pending = 0, command } = error === null && output !== null ? output : {};
+
+  async function sync(): Promise<void> {
+    setSyncing(true);
+    setResult(null);
+    await submit(`同步 Wiki（${pool.name}）`, async () => {
+      try {
+        const { text, problem } = syncResult(await syncWiki({ poolId: pool.id }));
+        setResult({ text, lines: problem?.lines ?? [], isProblem: problem !== null });
+        onSynced();
+        return problem;
+      } catch (failure) {
+        const problem = thrownProblem(failure);
+        setResult({ text: problem.text, lines: problem.lines ?? [], isProblem: true });
+        return problem;
+      } finally {
+        setSyncing(false);
+      }
+    });
+  }
+
   return (
     <View testID={`polydesk-knowledge-${pool.name}`} style={{ flexShrink: 1, gap: 8 }}>
       <Row>
         {inboxLines({ output, error }).map(({ text, tone }, index) => <Label key={text} ui={ui} tone={tone} level={index === 0 ? 2 : undefined}>{text}</Label>)}
         <Row gap={4}>
-          <CurateButton pool={pool} ui={ui} disabled={pending + autoPending === 0} />
-          {onCollectStarted ? <CollectButton pool={pool} ui={ui} onStarted={onCollectStarted} onRefused={setRefusal} /> : null}
+          {command === undefined ? null : (
+            <Button ui={ui} quiet label="复制审核命令" owner={pool.name} testID="polydesk-knowledge-copy-review" onPress={() => copy(command)} />
+          )}
+          <Button ui={ui} quiet label="同步 Wiki" owner={pool.name} testID="polydesk-knowledge-sync" onPress={() => void sync()} busy={syncing} />
         </Row>
+        {outcome === null ? null : <UiText ui={ui} size={12} tone="textMuted">{outcome.message}</UiText>}
       </Row>
+      {pending > 0 ? <UiText ui={ui} size={12} tone="textMuted">{REVIEW_NOTE}</UiText> : null}
       {/* 不放在按钮所在的行里：那一行不收缩，长的原因会超出窗口 */}
-      {refusal === null ? null : <Notice ui={ui} tone="danger">{refusal}</Notice>}
+      {result === null ? null : (
+        <Notice ui={ui} tone={result.isProblem ? "warning" : "success"} spoken={[result.text, ...result.lines].join("。")}>
+          {[result.text, ...result.lines].map((line, index) => <UiText key={index} ui={ui} size={13}>{line}</UiText>)}
+        </Notice>
+      )}
     </View>
   );
-}
-
-/** 最近使用的 `<provider>/<model>`。后台 Agent 不在界面中显示，不算用户用过的。 */
-function useRecentProvider(): string | null {
-  const hostId = useContext(HostIdContext);
-  const [latest] = useAgents({
-    hosts: hostId === undefined ? [] : [hostId],
-    where: ({ model, background }) => model !== null && !background,
-    orderBy: ["lastActivityAt", "desc"],
-  });
-  return agentProvider(useAgent(latest ?? "", ({ provider, model }) => ({ provider, model })));
-}
-
-/** 请求发出之后才失败的，Agent 可能已经建好。 */
-function uncertain(failure: unknown): never {
-  throw new Error(`${errorText(failure)}。Agent 可能已创建，重试前请先到主工作区查看`);
-}
-
-/** 「整理经验」与它的对话框。只在用户点击时新建 Agent。 */
-function CurateButton({ pool, ui, disabled }: { pool: PoolSummary; ui: UiTheme; disabled: boolean }) {
-  const paseo = usePaseo();
-  const navigation = useHostNavigation();
-  const openDesk = useOpenDesk();
-  const toast = useToast();
-  const provider = useRecentProvider();
-  const [open, setOpen] = useState(false);
-  const [creating, setCreating] = useState(false);
-  /** 新建期间用户可能已关闭对话框或离开页面，此时不跳转，用 toast 说明结果。 */
-  const shown = useRef(false);
-  useEffect(() => {
-    shown.current = open;
-    return () => {
-      shown.current = false;
-    };
-  }, [open]);
-
-  async function create({ workspaceId, provider, instruction, idempotencyKey }: CurateRequest): Promise<void> {
-    setCreating(true);
-    try {
-      const workspace = paseo.workspaces.ref(workspaceId);
-      if ((await workspace.refresh()) === null) throw new Error("主工作区未在 Paseo 中打开，请先点「打开主工作区」");
-      // 不指定权限模式，用默认值，不沿用其他 Agent 的
-      const { id } = await workspace.agents.create({ config: { provider }, title: "审核知识", prompt: instruction, idempotencyKey }).catch(uncertain);
-      if (shown.current) {
-        setOpen(false);
-        navigation?.openAgent({ agentId: id });
-      }
-      toast.show(CREATED_TEXT);
-    } catch (failure) {
-      if (!shown.current) toast.error(`新建 Agent 失败：${errorText(failure)}`);
-      throw failure;
-    } finally {
-      setCreating(false);
-    }
-  }
-
-  function openMain(): void {
-    setOpen(false);
-    const main = pool.desks.find(({ isMain }) => isMain);
-    if (main) void openDesk(main, pool.id);
-  }
-
-  return (
-    <>
-      <Button ui={ui} quiet label="审核知识" owner={pool.name} testID="polydesk-knowledge-curate" onPress={() => setOpen(true)} disabled={disabled} busy={creating && !open} />
-      {open ? (
-        <CurateDialog
-          pool={pool}
-          ui={ui}
-          onClose={() => setOpen(false)}
-          provider={provider}
-          onCreate={navigation ? create : undefined}
-          onOpenMain={openMain}
-        />
-      ) : null}
-    </>
-  );
-}
-
-interface CollectButtonProps { pool: PoolSummary; ui: UiTheme; onStarted(jobId: string): void; /** 没有开始的原因，再次点击时为 null。 */ onRefused(reason: string | null): void }
-
-function CollectButton({ pool, ui, onStarted, onRefused }: CollectButtonProps) {
-  const collect = useRpc(knowledgeCollectRpc);
-  const submit = useSubmit();
-  const [busy, setBusy] = useState(false);
-
-  async function start(): Promise<void> {
-    setBusy(true);
-    onRefused(null);
-    await submit(`收集知识（${pool.name}）`, async () => {
-      try {
-        const { jobId, blockedReason, detail } = await collect({ poolId: pool.id });
-        if (jobId !== undefined) {
-          onStarted(jobId);
-          return null;
-        }
-        const text = blockedReason ? blockedText(blockedReason) : (detail ?? "无法开始收集，原因未知");
-        onRefused(text);
-        return { kind: "failed", text };
-      } catch (failure) {
-        const problem = thrownProblem(failure);
-        onRefused(problem.text);
-        return problem;
-      } finally {
-        setBusy(false);
-      }
-    });
-  }
-
-  return <Button ui={ui} quiet label="收集知识" owner={pool.name} testID="polydesk-knowledge-collect" onPress={() => void start()} busy={busy} />;
 }

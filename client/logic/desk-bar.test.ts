@@ -7,34 +7,32 @@ const clean: RepoGitStatus = { repo: "frontend", check: "ok", dirtyFiles: 0, unp
 const idle = { health: "ok" as const, repos: [clean] };
 
 describe("deskBarView", () => {
-  it.each([undefined, "none"] as const)("没有查看别人的分支，引擎为 %s 时不显示", (knowledgeEngine) => {
+  it.each([undefined, "none", "maestro"] as const)("没有查看别人的分支，引擎为 %s 时不显示", (knowledgeEngine) => {
     expect(deskBarView(idle, { knowledgeEngine, repos })).toBeNull();
   });
 
-  it("开启 Maestro 时显示；没有读到知识状态时没有知识文字", () => {
-    expect(deskBarView(idle, { knowledgeEngine: "maestro", repos })).toEqual({ useText: "空闲", knowledgeText: null, knowledgeTone: "text" });
+  it("启用 Evolve 时显示；没有读到 Wiki 状态时没有这一行", () => {
+    expect(deskBarView(idle, { knowledgeEngine: "evolve", repos })).toEqual({ useText: "空闲", wikiText: null, wikiTone: "text" });
   });
 
   it("只有书桌正常且没有本机改动才写空闲；检查失败或书桌不正常时不下结论", () => {
     const textOf = (health: "ok" | "incomplete" | "busy", fields: Partial<RepoGitStatus>) =>
-      deskBarView({ health, repos: [{ ...clean, ...fields }] }, { knowledgeEngine: "maestro", repos })?.useText;
+      deskBarView({ health, repos: [{ ...clean, ...fields }] }, { knowledgeEngine: "evolve", repos })?.useText;
     expect([textOf("ok", {}), textOf("ok", { dirtyFiles: 1 }), textOf("ok", { branch: "feat/a" })]).toEqual(["空闲", "使用中", "使用中"]);
     expect([textOf("ok", { check: "failed" }), textOf("incomplete", {}), textOf("busy", { dirtyFiles: 1 })]).toEqual(Array(3).fill("暂时无法确认"));
   });
 
-  it("只看不改时写明正在查看哪个分支，没有开启 Maestro 也显示", () => {
+  it("只看不改时写明正在查看哪个分支，没有启用 Evolve 也显示", () => {
     const viewing = { ...idle, viewing: "feat/b" };
-    expect(deskBarView(viewing, { repos })).toEqual({ useText: "正在查看 feat/b", knowledgeText: null, knowledgeTone: "text" });
-    expect(deskBarView({ ...viewing, health: "busy" }, { knowledgeEngine: "maestro", repos })?.useText).toBe("正在查看 feat/b");
+    expect(deskBarView(viewing, { repos })).toEqual({ useText: "正在查看 feat/b", wikiText: null, wikiTone: "text" });
+    expect(deskBarView({ ...viewing, health: "busy" }, { knowledgeEngine: "evolve", repos })?.useText).toBe("正在查看 feat/b");
   });
 
-  it("写明知识链接是否有效；无效时原样显示服务端给出的原因与做法，不另加一律重跑扩容的说明", () => {
-    const knowledgeOf = (knowledgeStatus: { linked: boolean; detail?: string }) => deskBarView({ ...idle, knowledgeStatus }, { knowledgeEngine: "maestro", repos });
-    expect(knowledgeOf({ linked: true })).toMatchObject({ knowledgeText: "知识已链接主工作区", knowledgeTone: "text" });
-    expect(knowledgeOf({ linked: false, detail: "未链接 main。做法一\nold1 的链接已失效。做法二" })).toMatchObject({
-      knowledgeText: "知识链接不完整：未链接 main。做法一\nold1 的链接已失效。做法二", knowledgeTone: "warning",
-    });
-    expect(knowledgeOf({ linked: false })).toMatchObject({ knowledgeText: "知识链接不完整：原因未知" });
+  it("写明 Wiki 是否与主工作区一致；不一致时原样显示服务端给出的原因与做法", () => {
+    const wikiOf = (wikiStatus: { synced: boolean; detail?: string }) => deskBarView({ ...idle, wikiStatus }, { knowledgeEngine: "evolve", repos });
+    expect(wikiOf({ synced: true })).toMatchObject({ wikiText: "Wiki 与主工作区一致", wikiTone: "text" });
+    expect(wikiOf({ synced: false, detail: "主工作区的 Wiki 已更新，请点「同步 Wiki」" })).toMatchObject({ wikiText: "主工作区的 Wiki 已更新，请点「同步 Wiki」", wikiTone: "warning" });
+    expect(wikiOf({ synced: false })).toMatchObject({ wikiText: "Wiki 与主工作区不一致，原因未知", wikiTone: "warning" });
   });
 });
 

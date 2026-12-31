@@ -4,7 +4,7 @@ import path from "node:path";
 import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type JobSnapshot, registerPoolRpc, resetDeskRpc } from "../../shared/rpc";
-import { createFakeMaestro, type FakeMaestro, seedCandidate } from "../../test/support/fake-maestro";
+import { createFakeEvolve, type FakeEvolve, seedProposals, writeWiki } from "../../test/support/fake-evolve";
 import { createGitFixture } from "../../test/support/git-fixture";
 import { createHarness, type Harness } from "../../test/support/harness";
 import { BOARD_FILE, SLOT_FILE } from "../legacy-files";
@@ -872,39 +872,30 @@ describe("旧版的任务与重复请求", () => {
   });
 });
 
-// ---- 复位前收集经验 ----
+// ---- 知识与代码索引 ----
 
-describe("复位前收集经验", () => {
-  let fake: FakeMaestro;
-  const COLLECTED = { desk: "work2", status: "done", message: "已收集 2 条知识，待审 2 条，自动暂存 0 条" };
+describe("知识与代码索引", () => {
+  let fake: FakeEvolve;
   const RESET_STEPS = REPOS.map((repo) => ({ desk: "work2", repo, status: "done", message: `已重置到 ${TRUNK[repo]}` }));
+  const SYNCED = { desk: "work2", status: "done", message: "已同步主工作区的 Wiki" };
+  const wikiFile = (name: string): string => path.join(harness.deskPath("work2"), "wiki", "entries", name);
 
-  /** work2 的根目录与 frontend 各暂存了一条经验。子仓的 .workflow 不计入未提交的改动。 */
-  async function useMaestro(options: Parameters<typeof createHarness>[0] = {}): Promise<void> {
-    const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "polydesk-reset-maestro-")));
+  /** 主书桌有 1 条 Wiki。 */
+  async function useEvolve(options: Parameters<typeof createHarness>[0] = {}): Promise<void> {
+    const directory = await realpath(await mkdtemp(path.join(os.tmpdir(), "polydesk-reset-evolve-")));
     cleanups.push(() => rm(directory, { recursive: true, force: true }));
-    fake = await createFakeMaestro(directory);
-    await use({ maestroPath: fake.path, ...options });
-    await setEngine("maestro");
-    await mkdir(path.join(harness.fixture.mainDesk, ".workflow"));
-    await writeFile(path.join(harness.fixture.mainRepo("frontend"), ".git", "info", "exclude"), ".workflow/\n");
-    await seedCandidate(harness.deskPath("work2"), "s1", { title: "根目录" });
-    await seedCandidate(repoPath("frontend"), "s1", { title: "仓库" });
+    fake = await createFakeEvolve(directory);
+    await use({ evolvePath: fake.path, ...options });
+    await setEngine("evolve");
+    await writeWiki(harness.fixture.mainDesk, { "a.md": "规则" });
   }
   const setEngine = (knowledgeEngine: PoolConfig["knowledgeEngine"]): Promise<void> => harness.deps.registry.mutate((draft) => {
     draft.pools[0].knowledgeEngine = knowledgeEngine;
   });
-  const inboxTitles = async (): Promise<string[]> => {
-    const file = path.join(harness.fixture.mainDesk, ".workflow", "sessions", "polydesk-inbox", "knowledge-delta.json");
-    return (JSON.parse(await readFile(file, "utf8")) as { candidates: Array<{ title: string }> }).candidates.map(({ title }) => title);
-  };
-
-  /** 不含重置之后建立代码索引的。 */
-  const collecting = (): number => harness.maestroCalls().filter(({ args }) => args[0] !== "kg").length;
 
   it("重置之后在后台建立代码索引，期间可以再次重置", async () => {
-    await useMaestro();
-    await fake.fail("kg sync", "hang");
+    await useEvolve();
+    await fake.fail("code sync", "hang");
     expect(await resetAll()).toMatchObject({ kind: "reset", status: "succeeded" });
     const { id } = harness.deps.registry.read().pools[0];
     const [jobId] = harness.deps.jobs.running(id);
@@ -915,49 +906,50 @@ describe("复位前收集经验", () => {
     expect(harness.deps.jobs.running(id)).toHaveLength(1);
   });
 
-  it("N-05 fetch 之前已把该书桌的经验收进待审区，之后不再读取子仓", async () => {
-    await useMaestro();
-    let atFetch: { titles: string[]; calls: number } | undefined;
-    duringFetch(async () => {
-      atFetch = { titles: await inboxTitles(), calls: collecting() };
-    });
-    const snapshot = await resetAll();
-    expect(snapshot).toMatchObject({ kind: "reset", status: "succeeded" });
-    expect(snapshot.steps).toEqual([...RESET_STEPS, COLLECTED]);
-    expect(atFetch).toEqual({ titles: ["根目录", "仓库"], calls: collecting() });
+  it("重置之后换上主书桌最新的 Wiki，已是最新的不再说明", async () => {
+    await useEvolve();
+    expect((await resetAll()).steps).toEqual([...RESET_STEPS, SYNCED]);
+    expect(await readFile(wikiFile("a.md"), "utf8")).toBe("规则");
+    expect((await resetAll()).steps).toEqual(RESET_STEPS);
+    await writeWiki(harness.fixture.mainDesk, { "a.md": "改过的规则" });
+    expect((await resetAll()).steps).toEqual([...RESET_STEPS, SYNCED]);
+    expect(await readFile(wikiFile("a.md"), "utf8")).toBe("改过的规则");
   });
 
-  it("N-05 收集期间子仓出现新提交时仍返回 head_changed，没有切换任何仓", async () => {
-    await useMaestro();
-    const checked = await reset();
-    const before = await headsOf(headOf);
-    await fake.before("knowledge review", { cwd: repoPath("frontend"), args: ["commit", "--quiet", "--allow-empty", "-m", "late"] });
-    const snapshot = await run(confirming(checked));
-    expect(snapshot).toMatchObject({ status: "failed", blockedReason: "head_changed" });
-    expect(snapshot.steps.filter(({ repo }) => repo === undefined)).toEqual([COLLECTED]);
-    for (const command of ["update-ref", "switch"]) expect(callsOf(command)).toEqual([]);
-    const after = await headsOf(headOf);
-    expect(after.map((sha, index) => sha === before[index])).toEqual([true, false, true]);
+  it("N-05 书桌中没有提到主书桌的提案与其他状态在重置之后都还在", async () => {
+    await useEvolve();
+    await seedProposals(harness.deskPath("work2"), "pending");
+    const file = path.join(harness.deskPath("work2"), ".evolve", "closeout.db");
+    const before = await readFile(file, "utf8");
+    expect(await resetAll()).toMatchObject({ status: "succeeded" });
+    expect(await readFile(file, "utf8")).toBe(before);
   });
 
-  it.each<[string, Parameters<typeof createHarness>[0], () => Promise<void>, string]>([
-    ["不存在", { maestroPath: "/nonexistent/maestro" }, async () => undefined, "找不到 maestro"],
-    ["挂起", { maestroTimeoutMs: 1_000 }, () => fake.fail("session list", "hang"), "超时"],
-    ["退出码为 1", {}, () => fake.fail("knowledge review", "exit1"), "模拟失败"],
-  ])("N-05 maestro %s时照常复位成功，收集只记为 skipped", async (_title, options, breakMaestro, reason) => {
-    await useMaestro(options);
-    await breakMaestro();
+  it("主书桌还没有 Wiki 时不说明；不能使用时写明原因，重置照常成功", async () => {
+    await useEvolve();
+    const main = path.join(harness.fixture.mainDesk, "wiki");
+    await rename(main, `${harness.fixture.mainDesk}-wiki`);
+    expect((await resetAll()).steps).toEqual(RESET_STEPS);
+    await symlink(`${harness.fixture.mainDesk}-wiki`, main);
     const snapshot = await resetAll();
-    expect(snapshot).toMatchObject({ status: "succeeded" });
-    expect(snapshot.steps).toEqual([...RESET_STEPS, { desk: "work2", status: "skipped", message: expect.stringMatching(new RegExp(`^知识未收集完：.*${reason}`)) }]);
+    expect(snapshot.status).toBe("succeeded");
+    expect(snapshot.steps).toEqual([...RESET_STEPS, { desk: "work2", status: "skipped", message: expect.stringContaining("是 symlink 或不是目录") }]);
     expect(await headsOf(headOf)).toEqual(await headsOf(trunkOf));
   });
 
-  it.each([undefined, "none"] as const)("N-05 引擎为 %s 时不调用 maestro，结果中只有各子仓", async (knowledgeEngine) => {
-    await useMaestro();
+  it("复制时出错只记为 skipped，重置照常成功", async () => {
+    await useEvolve();
+    await writeFile(path.join(harness.deskPath("work2"), ".evolve"), "占用了这个名称");
+    const snapshot = await resetAll();
+    expect(snapshot.status).toBe("succeeded");
+    expect(snapshot.steps).toEqual([...RESET_STEPS, { desk: "work2", status: "skipped", message: expect.stringMatching(/^未同步主工作区的 Wiki：.*(EEXIST|ENOTDIR)/) }]);
+  });
+
+  it.each([undefined, "none", "maestro"] as const)("N-05 引擎为 %s 时不调用 evolve，也不复制 Wiki", async (knowledgeEngine) => {
+    await useEvolve();
     await setEngine(knowledgeEngine);
     expect(await resetAll()).toEqual({ jobId: expect.any(String), kind: "reset", status: "succeeded", steps: RESET_STEPS });
-    expect(harness.maestroCalls()).toEqual([]);
-    expect(await readdir(path.join(harness.fixture.mainDesk, ".workflow"))).toEqual([]);
+    expect(harness.evolveCalls()).toEqual([]);
+    expect(await readdir(harness.deskPath("work2"))).toEqual(REPOS);
   });
 });

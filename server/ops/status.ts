@@ -3,13 +3,13 @@ import type { RpcInput, RpcOutput } from "@getpaseo/plugin";
 import type { deskStatusRpc, poolGitStatusRpc, RepoConfig, RepoGitStatus } from "../../shared/rpc";
 import { findDeskByDir, runForEach } from "../desk-ops";
 import { deskHealth, readDeskMounts, type RepoMount } from "../health";
-import { adapterFor } from "../knowledge-adapter";
 import { deskKey } from "../locks";
 import { readOwner } from "../owner";
 import type { Checked, DeskContext, MountState, PaseoApi, PoolConfig, ServerDeps } from "../types";
+import { readWikiStatus } from "../wiki";
 
 const BUDGET_MS = 18_000; // 同步 RPC 的总预算不超过 20 秒
-const KNOWLEDGE_MS = 5_000; // 逐仓状态与它一起返回，最多为它等这么久
+const WIKI_MS = 5_000; // 逐仓状态与它一起返回，最多为它等这么久
 const REPO_LIMIT = 5;
 const HIDDEN_SHOWN = 5;
 
@@ -128,20 +128,17 @@ export function readLastFetchAt(deps: ServerDeps, pool: PoolConfig, deadline: nu
   return within(reading, deadline, undefined);
 }
 
-// ---- 知识链接 ----
+// ---- Wiki ----
 
-type KnowledgeOutput = Pick<RpcOutput<typeof deskStatusRpc>, "knowledgeStatus" | "warnings">;
+type WikiOutput = Pick<RpcOutput<typeof deskStatusRpc>, "wikiStatus" | "warnings">;
 
-/** 不抛错：读不到时只多一条提示，不当作没有链接。主书桌是被链接的一方，不用查。 */
-async function readKnowledge(deps: ServerDeps, { pool, paths, isMain }: DeskContext, budget: number): Promise<KnowledgeOutput> {
-  const adapter = isMain ? null : adapterFor(deps, pool);
-  if (!adapter) return { warnings: [] };
-  const deadline = Math.min(budget, Date.now() + KNOWLEDGE_MS);
-  const failed = (reason: string): KnowledgeOutput => ({ warnings: [`知识状态读取失败：${reason}`] });
-  const reading = adapter
-    .getDeskKnowledgeStatus({ mainDeskPath: path.join(pool.rootDir, pool.mainDeskName), deskPath: paths.desk }, { deadline })
-    .then((knowledgeStatus): KnowledgeOutput => ({ knowledgeStatus, warnings: [] }), (error: unknown) => failed(asFailure(error).message));
-  return within(reading, deadline, failed("Maestro 响应超时"));
+/** 不抛错：读不到时只多一条提示，不当作没有同步。主书桌是被复制的一方，不用查。 */
+async function readWiki({ pool, paths, isMain }: DeskContext, budget: number): Promise<WikiOutput> {
+  if (isMain || pool.knowledgeEngine !== "evolve") return { warnings: [] };
+  const failed = (reason: string): WikiOutput => ({ warnings: [`Wiki 状态读取失败：${reason}`] });
+  const reading = readWikiStatus({ mainDesk: path.join(pool.rootDir, pool.mainDeskName), deskPath: paths.desk })
+    .then((wikiStatus): WikiOutput => ({ wikiStatus, warnings: [] }), (error: unknown) => failed(asFailure(error).message));
+  return within(reading, Math.min(budget, Date.now() + WIKI_MS), failed("读取超时"));
 }
 
 /** 只读：不取书桌锁，归属标记异常或 Git 版本过低时照常返回，另在 warnings 中说明。 */
@@ -158,17 +155,17 @@ export async function deskStatus(
   if (!context) return unmanaged;
 
   const { pool, desk, isMain } = context;
-  const [current, warnings, lastFetchAt, knowledge] = await Promise.all([
+  const [current, warnings, lastFetchAt, wiki] = await Promise.all([
     readRepos(deps, context, deadline),
     readWarnings(deps, pool, deadline),
     readLastFetchAt(deps, pool, deadline),
-    readKnowledge(deps, context, deadline),
+    readWiki(context, deadline),
   ]);
   return {
     isManaged: true, isMain, poolId: pool.id, deskName: desk.name, deskState: desk.state, ...current, lastFetchAt,
     viewing: desk.viewing,
-    ...knowledge,
-    warnings: [...warnings, ...knowledge.warnings],
+    ...wiki,
+    warnings: [...warnings, ...wiki.warnings],
   };
 }
 

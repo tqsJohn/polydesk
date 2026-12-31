@@ -4,10 +4,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type DeskState, deskStatusRpc, poolGitStatusRpc, registerPoolRpc, type RepoGitStatus } from "../../shared/rpc";
-import { createFakeMaestro, type FakeMaestro } from "../../test/support/fake-maestro";
+import { writeWiki } from "../../test/support/fake-evolve";
 import { createHarness, type Harness } from "../../test/support/harness";
-import { adapterFor } from "../knowledge-adapter";
 import type { PoolConfig } from "../types";
+import { syncWiki } from "../wiki";
 
 const MAIN = "refs/remotes/origin/main";
 
@@ -365,75 +365,48 @@ it("registry 中有旧版的任务，字段残缺时照常返回逐仓状态，�
   expect(status.repos.map(({ check }) => check)).toEqual(["ok", "ok", "ok"]);
 });
 
-describe("知识链接状态", () => {
-  let tools: string;
-  let fake: FakeMaestro;
+describe("Wiki 状态", () => {
   beforeEach(async () => {
-    await harness.cleanup();
-    tools = await realpath(await mkdtemp(path.join(os.tmpdir(), "polydesk-status-maestro-")));
-    fake = await createFakeMaestro(tools);
-    harness = await createHarness({ maestroPath: fake.path });
     await setup();
-    await mkdir(path.join(harness.fixture.mainDesk, ".workflow"));
+    await writeWiki(harness.fixture.mainDesk, { "a.md": "规则" });
   });
-  afterEach(() => rm(tools, { recursive: true, force: true }));
-
   const useEngine = (knowledgeEngine: PoolConfig["knowledgeEngine"]) => editPool((pool) => {
     pool.knowledgeEngine = knowledgeEngine;
   });
+  const sync = () => syncWiki({ mainDesk: harness.fixture.mainDesk, deskPath: harness.deskPath("work2"), quarantinePath: path.join(harness.fixture.root, "quarantine") });
 
-  it.each([undefined, "none"] as const)("引擎为 %s 时没有 knowledgeStatus，不启动 maestro", async (knowledgeEngine) => {
+  it.each([undefined, "none", "maestro"] as const)("引擎为 %s 时没有 wikiStatus", async (knowledgeEngine) => {
     await useEngine(knowledgeEngine);
     const status = await readStatus();
-    expect(status).not.toHaveProperty("knowledgeStatus");
+    expect(status).not.toHaveProperty("wikiStatus");
     expect(status.warnings).toEqual([]);
-    expect(harness.maestroCalls()).toEqual([]);
   });
 
-  it("缺少链接时 linked 为 false 并写明缺哪一个，只读取，不补链接；链接之后为 true", async () => {
-    await useEngine("maestro");
-    const missing = await readStatus();
-    expect(missing.knowledgeStatus).toEqual({ linked: false, detail: "未链接 main。请对该编号执行一次「新建工作区」；仍未链接的，结果中会说明原因" });
-    expect(missing.warnings).toEqual([]);
-    expect(await fake.calls()).toEqual([{ cwd: harness.deskPath("work2"), args: ["workspace", "list", "--json"] }]);
-    expect(existsSync(path.join(harness.deskPath("work2"), ".workflow"))).toBe(false);
-
-    const adapter = adapterFor(harness.deps, harness.deps.registry.read().pools[0]);
-    await adapter?.setupDesk({ mainDeskPath: harness.fixture.mainDesk, deskPath: harness.deskPath("work2"), sources: [] });
-    expect((await readStatus()).knowledgeStatus).toEqual({ linked: true });
+  it("没有同步过、已同步、主书桌又更新，逐一写明；只读取，不启动 evolve", async () => {
+    await useEngine("evolve");
+    expect(await readStatus()).toMatchObject({ wikiStatus: { synced: false, detail: "还没有同步主工作区的 Wiki，请点「同步 Wiki」" }, warnings: [] });
+    expect(existsSync(path.join(harness.deskPath("work2"), "wiki"))).toBe(false);
+    await sync();
+    expect((await readStatus()).wikiStatus).toEqual({ synced: true });
+    await writeWiki(harness.fixture.mainDesk, { "b.md": "新的" });
+    expect((await readStatus()).wikiStatus).toEqual({ synced: false, detail: "主工作区的 Wiki 已更新，请点「同步 Wiki」" });
+    expect(harness.evolveCalls()).toEqual([]);
   });
 
-  it("主书桌没有 knowledgeStatus，不启动 maestro", async () => {
-    await useEngine("maestro");
-    const status = await readStatus(harness.deskPath("work1"));
-    expect(status).not.toHaveProperty("knowledgeStatus");
-    expect(harness.maestroCalls()).toEqual([]);
+  it("主书桌没有 wikiStatus", async () => {
+    await useEngine("evolve");
+    expect(await readStatus(harness.deskPath("work1"))).not.toHaveProperty("wikiStatus");
   });
 
-  it.each<[string, string, () => Promise<void>]>([
-    ["退出码非 0", "模拟失败", () => fake.fail("workspace list", "exit1")],
-    ["找不到", "找不到 maestro", () => rm(fake.path)],
-    ["一直不结束", "Maestro 响应超时", () => fake.fail("workspace list", "hang")],
-  ])("maestro %s时 6 秒内返回，只多一条提示，逐仓状态照常", async (_title, reason, breakMaestro) => {
-    await useEngine("maestro");
-    await breakMaestro();
-    const { maestro } = harness.deps;
-    const commands: Array<Promise<unknown>> = [];
-    harness.deps.maestro = {
-      ...maestro,
-      run(args, options) {
-        const command = maestro.run(args, options);
-        commands.push(command);
-        return command;
-      },
-    };
-    const started = Date.now();
+  it("读取失败时只多一条提示，不当作没有同步，逐仓状态照常", async () => {
+    await useEngine("evolve");
+    await sync();
+    await rm(path.join(harness.deskPath("work2"), ".evolve", "polydesk-wiki.sha256"));
+    await mkdir(path.join(harness.deskPath("work2"), ".evolve", "polydesk-wiki.sha256"));
+    await writeWiki(harness.fixture.mainDesk, { "b.md": "新的" });
     const status = await readStatus();
-    expect(Date.now() - started).toBeLessThan(6_000);
-    expect(status).not.toHaveProperty("knowledgeStatus");
-    expect(status.warnings).toEqual([expect.stringMatching(new RegExp(`^知识状态读取失败：.*${reason}`))]);
+    expect(status).not.toHaveProperty("wikiStatus");
+    expect(status.warnings).toEqual([expect.stringMatching(/^Wiki 状态读取失败：.*EISDIR/)]);
     expect(status).toMatchObject({ isManaged: true, health: "ok", repos: [{ check: "ok" }, { check: "ok" }, { check: "ok" }] });
-    expect(commands).toHaveLength(1);
-    await Promise.all(commands); // 等挂起的进程被终止，否则测试退出后它还在
   });
 });

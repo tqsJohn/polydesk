@@ -192,6 +192,7 @@ function DeskRemove({ open, onClose, pool, desk, ui, onJobStarted, openDesk }: R
       <>
         {stale === null ? null : <Notice ui={ui} tone="warning" testID="polydesk-remove-group-stale_base">{stale}</Notice>}
         {changed ? <Notice ui={ui} tone="warning">{CHANGED.text}</Notice> : null}
+        {output.pendingNote === undefined ? null : <Notice ui={ui} tone="warning" testID="polydesk-remove-pending">{output.pendingNote}</Notice>}
         {renderDirs("lost", "danger", "删除后无法找回", dirs.filter(({ isMoved }) => !isMoved))}
         {renderDirs("moved", "info", "会移到待清理目录", dirs.filter(({ isMoved }) => isMoved))}
         {dirs.length === 0 ? <UiText ui={ui}>{nothingLostText(output)}</UiText> : null}
