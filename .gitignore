@@ -1,0 +1,7 @@
+# Maestro 的执行记录与知识，只保留在本地
+.workflow/
+
+# Dependencies and build output
+node_modules/
+dist/
+coverage/

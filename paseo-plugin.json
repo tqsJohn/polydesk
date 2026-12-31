@@ -1,0 +1,8 @@
+{
+  "id": "paseo-polydesk",
+  "name": "PolyDesk",
+  "description": "为多仓项目批量创建和管理工作区：每个工作区包含全部仓库的 worktree，可重置后重复使用",
+  "requirements": {
+    "paseo": ">=0.22.4"
+  }
+}

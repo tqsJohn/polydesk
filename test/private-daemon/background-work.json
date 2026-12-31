@@ -1,0 +1,30 @@
+{
+  "version": "0.22.4",
+  "provider": "mock",
+  "results": [
+    {
+      "id": "B1",
+      "expected": "没有后台任务的空闲 Agent：status 为 idle，backgroundWork 为 null 或 count 为 0",
+      "actual": "采样 3 秒，最后一次：status idle、backgroundWork null、waitingOn 0",
+      "pass": true
+    },
+    {
+      "id": "B2",
+      "expected": "空闲但有后台任务：至少一次采样 status 为 idle 且 backgroundWork.count 为 1",
+      "actual": "采样 30 秒：0.0s status idle、backgroundWork {\"count\":1}、waitingOn 1 → 8.0s status idle、backgroundWork {\"count\":0}、waitingOn 0",
+      "pass": true,
+      "note": "mock 的后台任务只是定时器，不是真的进程"
+    },
+    {
+      "id": "B3",
+      "expected": "后台任务结束：status 为 idle，且 count 归 0 或 backgroundWork 为 null",
+      "actual": "创建后 29.8 秒，最后一次：status idle、backgroundWork {\"count\":0}、waitingOn 0",
+      "pass": true
+    }
+  ],
+  "limits": [
+    "真实 provider 需要凭据，未测",
+    "上报后台任务的 provider 有 claude、codex、opencode（v2）、omp、mock；其他 provider 不上报自己的后台任务，字段缺省，或 count 只含 daemon 加入的项，都不代表没有后台任务（源码阅读，未实测）",
+    "backgroundWork.count 还包含 daemon 加入的心跳任务与变更请求监视，runningCount 不含心跳，与 count 相同时省略，清单只在 daemon 内存中（源码阅读，未实测）"
+  ]
+}

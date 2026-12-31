@@ -1,0 +1,1 @@
+{ "id": "polydesk-probe", "requirements": { "paseo": ">=0.22.4" } }

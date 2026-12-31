@@ -1,0 +1,55 @@
+{
+  "version": "0.22.4",
+  "results": [
+    {
+      "id": "O1",
+      "expected": "归档后子仓目录与 worktree 登记都在；两次 open 都返回 A，该目录只有一个 Workspace",
+      "actual": "归档后目录仍在，worktree 登记仍在；两次 open(work2/frontend) 返回 A、A；该目录的 Workspace：A",
+      "pass": true
+    },
+    {
+      "id": "O2",
+      "expected": "A、B 都已归档时，两次 open 都返回最早创建的 A，B 仍为归档",
+      "actual": "两次 open 返回 A、A；未归档的 Workspace：A",
+      "pass": true
+    },
+    {
+      "id": "O3",
+      "expected": "A 已归档、B 活动时，open 返回 B，A 仍为归档",
+      "actual": "open 返回 B；未归档的 Workspace：B",
+      "pass": true
+    },
+    {
+      "id": "O4",
+      "expected": "目录只有后台 Workspace A 且已归档时，open 新建一个，不返回 A",
+      "actual": "open 返回 NEW；未归档的 Workspace：NEW",
+      "pass": true
+    },
+    {
+      "id": "O5",
+      "expected": "目录经 symlink 登记，归档后用 workspaceDirectory 原文 open 返回 A",
+      "actual": "经 link5 登记，workspaceDirectory 为 link5；归档后 refresh(A) 返回 null；open(link5) 返回 A；再次归档后 open(real5) 返回 NEW",
+      "pass": true,
+      "note": "open 只按字符串比较路径，且归档后无法用 refresh 取得原文：总目录经 symlink 注册、又复用了以真实路径登记的 Workspace 时，用户自行归档后 open(书桌目录) 会新建，取不回同一 ID（影响 TASK-010）"
+    },
+    {
+      "id": "O6",
+      "expected": "A 归档且项目也被移除后，open 不报错，返回新 ID",
+      "actual": "open 返回 NEW",
+      "pass": true
+    },
+    {
+      "id": "O7",
+      "expected": "两个并发的 open 都返回 A，该目录只有一个 Workspace",
+      "actual": "并发 open 返回 A、A；该目录的 Workspace：A",
+      "pass": true
+    },
+    {
+      "id": "O8",
+      "expected": "目录已从磁盘删除时，open 报错或新建都可以",
+      "actual": "open 返回 报错「Directory not found: d8」",
+      "pass": true,
+      "note": "调用方一律先判断目录存在，不依赖此结果"
+    }
+  ]
+}
